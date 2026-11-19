@@ -1,0 +1,118 @@
+{
+  "id": "proj-demo-blend",
+  "name": "Demo: two-feed blend",
+  "schema_version": 1,
+  "description": "Synthetic blending example with closing mass & energy balances.",
+  "created_at": "2026-11-19T04:18:16.906802Z",
+  "updated_at": "2026-11-19T04:18:16.907309Z",
+  "revision": 4,
+  "components": [
+    {
+      "id": "W",
+      "name": "Water",
+      "molar_mass": null,
+      "cp": {
+        "value": 4180.0,
+        "unit": "J/(kg*K)"
+      }
+    },
+    {
+      "id": "E",
+      "name": "Ethanol",
+      "molar_mass": null,
+      "cp": {
+        "value": 2440.0,
+        "unit": "J/(kg*K)"
+      }
+    }
+  ],
+  "equipment": [
+    {
+      "id": "M1",
+      "name": "Blend mixer",
+      "kind": "mixer",
+      "position": {
+        "x": 240.0,
+        "y": 160.0
+      },
+      "params": {}
+    }
+  ],
+  "streams": [
+    {
+      "id": "F1",
+      "name": "Cool water feed",
+      "source": null,
+      "target": "M1",
+      "mass_flow": {
+        "value": 2.0,
+        "unit": "kg/s"
+      },
+      "temperature": {
+        "value": 20.0,
+        "unit": "degC"
+      },
+      "pressure": null,
+      "cp": {
+        "value": 4180.0,
+        "unit": "J/(kg*K)"
+      },
+      "composition": {
+        "W": 1.0
+      }
+    },
+    {
+      "id": "F2",
+      "name": "Warm blend feed",
+      "source": null,
+      "target": "M1",
+      "mass_flow": {
+        "value": 1.0,
+        "unit": "kg/s"
+      },
+      "temperature": {
+        "value": 60.0,
+        "unit": "degC"
+      },
+      "pressure": null,
+      "cp": {
+        "value": 3000.0,
+        "unit": "J/(kg*K)"
+      },
+      "composition": {
+        "W": 0.5,
+        "E": 0.5
+      }
+    },
+    {
+      "id": "P1",
+      "name": "Product",
+      "source": "M1",
+      "target": null,
+      "mass_flow": {
+        "value": 3.0,
+        "unit": "kg/s"
+      },
+      "temperature": {
+        "value": 30.56338028169014,
+        "unit": "degC"
+      },
+      "pressure": null,
+      "cp": {
+        "value": 3786.6666666666665,
+        "unit": "J/(kg*K)"
+      },
+      "composition": {
+        "W": 0.8333333333333334,
+        "E": 0.16666666666666666
+      }
+    }
+  ],
+  "requirements": [
+    "Blend feed F1 and F2 into a single product stream."
+  ],
+  "assumptions": [
+    "Adiabatic mixer (no heat loss).",
+    "Constant cp per stream."
+  ]
+}

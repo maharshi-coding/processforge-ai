@@ -14,8 +14,9 @@ htmlcov/
 coverage.xml
 
 # ProcessForge local data (projects are user data; never committed by default)
+# ...except the bundled synthetic example project
 *.pfproj
-!examples/*.pfproj   # ...except the bundled synthetic example project
+!examples/*.pfproj
 /data/
 /.processforge/
 workspaces/
