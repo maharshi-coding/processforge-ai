@@ -11,7 +11,11 @@ from processforge.security.paths import Workspace
 
 @pytest.fixture
 def settings(tmp_path):
-    return Settings(home=tmp_path)
+    # Point the model endpoint at an unused loopback port so the suite uses the
+    # deterministic offline planner and never depends on a live Ollama server or a
+    # particular model. Keeps tests fast and reproducible regardless of which model
+    # is installed (a real model is exercised separately by the eval scripts).
+    return Settings(home=tmp_path, ollama_host="http://127.0.0.1:1")
 
 
 @pytest.fixture

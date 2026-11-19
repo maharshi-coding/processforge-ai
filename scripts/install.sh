@@ -9,7 +9,7 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 ROOT="$(pwd)"
-MODEL="${PROCESSFORGE_MODEL:-qwen2.5:3b}"
+MODEL="${PROCESSFORGE_MODEL:-qwen3.5:4b}"
 echo "ProcessForge AI installer — $ROOT"
 echo
 

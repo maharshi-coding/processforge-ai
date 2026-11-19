@@ -116,14 +116,20 @@ local runtime and pull a small tool-capable model, e.g.:
 
 ```bash
 # install Ollama from https://ollama.com, then:
-ollama pull qwen2.5:3b
+ollama pull qwen3.5:4b
 ```
 
-This is the default and has been benchmarked on an 8 GB Apple M2: the local model
-reliably drives the engineering tools (100% tool-call success on the benchmark set,
-~1.7–11 s per task, ~2.2 GB resident). See
-[`docs/MODEL_BENCHMARKS.md`](docs/MODEL_BENCHMARKS.md) for the full, reproducible
-measurements, and [`docs/LOCAL_AI.md`](docs/LOCAL_AI.md) for how the integration works.
+`qwen3.5:4b` (a reasoning model) is the default. In a controlled evaluation it
+independently solved the outlet mass flow and temperature of two mixing problems
+within its own tool-call trace — better engineering reasoning than the earlier
+`qwen2.5:3b` — but it is slower (~100 s/task) and memory-heavy on an 8 GB Mac, and the
+deterministic validator still caught a small arithmetic error it made. Full head-to-head
+results and the raw transcripts are in
+[`docs/evaluations/qwen3.5-4b/MODEL_COMPARISON.md`](docs/evaluations/qwen3.5-4b/MODEL_COMPARISON.md);
+the earlier `qwen2.5:3b` numbers are in [`docs/MODEL_BENCHMARKS.md`](docs/MODEL_BENCHMARKS.md),
+and [`docs/LOCAL_AI.md`](docs/LOCAL_AI.md) explains the integration. On a lighter machine,
+set `PROCESSFORGE_MODEL` to a smaller model — every AI operation goes through the same
+provider abstraction.
 
 Model weights are **not** bundled and each has its own license — review it before
 commercial use ([`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)). When no model

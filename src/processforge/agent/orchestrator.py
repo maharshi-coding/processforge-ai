@@ -121,7 +121,11 @@ class Orchestrator:
             if not resp.tool_calls:
                 break
 
-            messages.append(ChatMessage("assistant", resp.text or ""))
+            # Preserve the assistant's tool calls in the transcript so the model can
+            # see what it already did; without this some models re-issue the same call
+            # in a loop. The raw wire-format tool_calls ride along on resp.raw.
+            raw_tc = (resp.raw.get("message") or {}).get("tool_calls") if resp.raw else None
+            messages.append(ChatMessage("assistant", resp.text or "", tool_calls=raw_tc))
             for call in resp.tool_calls:
                 if total_calls >= self.config.max_tool_calls:
                     trace.append({"bound": "max_tool_calls reached"})

@@ -18,7 +18,7 @@ Concrete providers:
 
 - **`OllamaProvider`** ([`ai/ollama_provider.py`](../src/processforge/ai/ollama_provider.py)) —
   a real client for Ollama's `/api/chat` tool-calling protocol. Default host
-  `http://127.0.0.1:11434`, default model `qwen2.5:3b`.
+  `http://127.0.0.1:11434`, default model `qwen3.5:4b`.
 - **`OfflineRuleBasedPlanner`** ([`ai/offline_planner.py`](../src/processforge/ai/offline_planner.py)) —
   a deterministic fallback that is **not** a language model. Every response is tagged
   `is_language_model=False` and says so. It recognises a small, documented grammar and
@@ -79,9 +79,16 @@ UI and audit records show the deterministic result, never the model's claim.
 | Env var | Default | Meaning |
 |---|---|---|
 | `OLLAMA_HOST` | `http://127.0.0.1:11434` | local model server |
-| `PROCESSFORGE_MODEL` | `qwen2.5:3b` | model tag to use |
+| `PROCESSFORGE_MODEL` | `qwen3.5:4b` | model tag to use |
+| `PROCESSFORGE_NUM_CTX` | `8192` | context window (capped for small machines) |
+| `PROCESSFORGE_THINK` | `0` | `1` lets a reasoning model think (off by default; thinking burns the tool-call budget) |
 | `PROCESSFORGE_ALLOW_CLOUD` | `0` | must be `1` before any cloud provider is usable |
 | `PROCESSFORGE_STRICT_OFFLINE` | `0` | `1` fails closed on non-local network |
 
-Benchmarks: [`MODEL_BENCHMARKS.md`](MODEL_BENCHMARKS.md). Offline end-to-end with the
-real model: `scripts/offline_llm_acceptance.py` (see [`OFFLINE.md`](OFFLINE.md)).
+Reasoning models (e.g. Qwen3.5) must run with thinking **off** in the agent, or they
+spend the whole generation budget reasoning and never emit a tool call — the provider
+sends `think: false` by default.
+
+Benchmarks for the earlier `qwen2.5:3b`: [`MODEL_BENCHMARKS.md`](MODEL_BENCHMARKS.md).
+Qwen3.5 4B vs Qwen2.5 3B: [`evaluations/qwen3.5-4b/MODEL_COMPARISON.md`](evaluations/qwen3.5-4b/MODEL_COMPARISON.md).
+Offline end-to-end with the real model: `scripts/offline_llm_acceptance.py` (see [`OFFLINE.md`](OFFLINE.md)).

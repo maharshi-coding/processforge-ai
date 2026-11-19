@@ -1,5 +1,10 @@
 # Local LLM benchmarks
 
+> **Note:** these are the `qwen2.5:3b` measurements (the previous default), preserved
+> unchanged for comparison. The current default is `qwen3.5:4b`; the controlled
+> head-to-head is in
+> [`evaluations/qwen3.5-4b/MODEL_COMPARISON.md`](evaluations/qwen3.5-4b/MODEL_COMPARISON.md).
+
 Real measurements from the local AI agent running on this machine. Reproduce with
 the committed harness:
 

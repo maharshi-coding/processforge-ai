@@ -109,6 +109,40 @@ class _ScriptedProvider(ModelProvider):
                                 text="" if calls else "done", tool_calls=calls)
 
 
+class _HistoryCapturingProvider(ModelProvider):
+    """Returns a tool call, then records the transcript it is given on the next call."""
+
+    name = "histcap"
+
+    def __init__(self):
+        self.calls = 0
+        self.second_call_messages = None
+
+    def availability(self):
+        return True, "fake"
+
+    def generate(self, messages, tools=None, *, temperature=0.0, max_tokens=None):
+        self.calls += 1
+        if self.calls == 1:
+            return ProviderResponse(
+                provider=self.name, model="h",
+                tool_calls=[ToolCall("get_project", {})],
+                raw={"message": {"tool_calls": [{"function": {"name": "get_project", "arguments": {}}}]}},
+            )
+        self.second_call_messages = list(messages)
+        return ProviderResponse(provider=self.name, model="h", text="done")
+
+
+def test_assistant_tool_calls_preserved_in_history():
+    # Regression: the orchestrator must keep the assistant's own tool calls in the
+    # transcript, or a model can't tell what it already did and loops.
+    prov = _HistoryCapturingProvider()
+    Orchestrator(prov).plan("go", new_project("h"))
+    assistant_msgs = [m for m in prov.second_call_messages if m.role == "assistant"]
+    assert assistant_msgs and assistant_msgs[-1].tool_calls
+    assert assistant_msgs[-1].tool_calls[0]["function"]["name"] == "get_project"
+
+
 def test_agent_coerces_string_null_refs():
     # A small model may emit the JSON string "null" for a plant feed/product.
     batch = [

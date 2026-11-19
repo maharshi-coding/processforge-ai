@@ -18,6 +18,7 @@ class ChatMessage:
     role: str  # "system" | "user" | "assistant" | "tool"
     content: str
     name: Optional[str] = None  # tool name for role == "tool"
+    tool_calls: Optional[list] = None  # assistant's own tool calls (provider wire format)
 
 
 @dataclass

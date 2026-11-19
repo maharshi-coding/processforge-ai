@@ -20,7 +20,8 @@ from .provider import (
 def build_registry(settings: Optional[Settings] = None) -> ProviderRegistry:
     settings = settings or get_settings()
     reg = ProviderRegistry()
-    reg.register(OllamaProvider(host=settings.ollama_host, model=settings.model))
+    reg.register(OllamaProvider(host=settings.ollama_host, model=settings.model,
+                                num_ctx=settings.num_ctx, think=settings.think))
     reg.register(OfflineRuleBasedPlanner())
     return reg
 
@@ -32,7 +33,8 @@ def select_provider(settings: Optional[Settings] = None) -> tuple[ModelProvider,
     deterministic offline planner. Cloud providers are never selected automatically.
     """
     settings = settings or get_settings()
-    ollama = OllamaProvider(host=settings.ollama_host, model=settings.model)
+    ollama = OllamaProvider(host=settings.ollama_host, model=settings.model,
+                            num_ctx=settings.num_ctx, think=settings.think)
     ok, detail = ollama.availability()
     if ok:
         return ollama, detail

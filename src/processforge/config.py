@@ -28,7 +28,13 @@ class Settings:
     strict_offline: bool = field(default_factory=lambda: _env_bool("PROCESSFORGE_STRICT_OFFLINE", False))
     allow_cloud: bool = field(default_factory=lambda: _env_bool("PROCESSFORGE_ALLOW_CLOUD", False))
     ollama_host: str = field(default_factory=lambda: os.environ.get("OLLAMA_HOST", "http://127.0.0.1:11434"))
-    model: str = field(default_factory=lambda: os.environ.get("PROCESSFORGE_MODEL", "qwen2.5:3b"))
+    model: str = field(default_factory=lambda: os.environ.get("PROCESSFORGE_MODEL", "qwen3.5:4b"))
+    # Local context window. Modest by default so a 4B model fits an 8 GB Mac without
+    # a large KV-cache; override with PROCESSFORGE_NUM_CTX.
+    num_ctx: int = field(default_factory=lambda: int(os.environ.get("PROCESSFORGE_NUM_CTX", "8192")))
+    # Reasoning-model thinking. Off by default: the agent needs tool calls, and a
+    # reasoning model left thinking burns the generation budget before it emits one.
+    think: bool = field(default_factory=lambda: _env_bool("PROCESSFORGE_THINK", False))
     server_host: str = field(default_factory=lambda: os.environ.get("PROCESSFORGE_HOST", "127.0.0.1"))
     server_port: int = field(default_factory=lambda: int(os.environ.get("PROCESSFORGE_PORT", "8765")))
 

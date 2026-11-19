@@ -19,11 +19,22 @@ from .provider import ChatMessage, ModelProvider, ProviderResponse, ToolCall, To
 class OllamaProvider(ModelProvider):
     name = "ollama"
 
-    def __init__(self, host: str = "http://127.0.0.1:11434", model: str = "qwen2.5:3b",
-                 timeout: float = 120.0) -> None:
+    def __init__(self, host: str = "http://127.0.0.1:11434", model: str = "qwen3.5:4b",
+                 timeout: float = 240.0, num_ctx: Optional[int] = None,
+                 think: Optional[bool] = False) -> None:
         self.host = host.rstrip("/")
         self.model = model
+        # A larger local model on constrained hardware (e.g. an 8 GB Mac that swaps)
+        # can be slow to load and generate, so the default timeout is generous.
         self.timeout = timeout
+        # Explicit context window. Capping it keeps the KV-cache allocation modest on
+        # small machines instead of using a model's (often very large) default.
+        self.num_ctx = num_ctx
+        # Reasoning ("thinking") control. Reasoning models (e.g. Qwen3.5) otherwise
+        # spend the whole generation budget on hidden thinking and never emit a tool
+        # call. Sending ``think=false`` makes them act through tools directly, which is
+        # what the agent needs. ``None`` omits the field (model default).
+        self.think = think
 
     def availability(self) -> tuple[bool, str]:
         try:
@@ -63,6 +74,10 @@ class OllamaProvider(ModelProvider):
             d: dict = {"role": m.role, "content": m.content}
             if m.name:
                 d["tool_name"] = m.name
+            if m.tool_calls:
+                # Keep the assistant's own tool calls in the transcript so the model
+                # sees what it already did instead of repeating it.
+                d["tool_calls"] = m.tool_calls
             out.append(d)
         return out
 
@@ -79,12 +94,16 @@ class OllamaProvider(ModelProvider):
             # Ollama's generation cap. Without it a small model can run past the
             # context window instead of emitting a short tool call.
             options["num_predict"] = max_tokens
+        if self.num_ctx is not None:
+            options["num_ctx"] = self.num_ctx
         payload: dict = {
             "model": self.model,
             "messages": self._to_wire(messages),
             "stream": False,
             "options": options,
         }
+        if self.think is not None:
+            payload["think"] = self.think
         if tools:
             payload["tools"] = [t.to_openai() for t in tools]
         resp = httpx.post(f"{self.host}/api/chat", json=payload, timeout=self.timeout)
