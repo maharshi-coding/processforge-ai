@@ -1,0 +1,10 @@
+ProcessForge AI
+Copyright 2026 ProcessForge AI contributors
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+This is original software. It does not incorporate source code from ChemE-as-Code
+or any other process-engineering application. See docs/PROVENANCE.md.
+
+Third-party runtime dependencies (MIT/BSD) are listed in THIRD_PARTY_NOTICES.md.
+Local AI model weights are not bundled and carry their own licenses.

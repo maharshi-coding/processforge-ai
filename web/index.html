@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en" data-theme="auto">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>ProcessForge AI</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo">⬡</span>
+      <span class="brand-name">ProcessForge <b>AI</b></span>
+    </div>
+    <div class="status-chips" id="status-chips">
+      <span class="chip" id="chip-provider">provider …</span>
+      <span class="chip" id="chip-offline">offline …</span>
+    </div>
+    <button class="theme-toggle" id="theme-toggle" title="Toggle theme">◐</button>
+  </header>
+
+  <div class="layout">
+    <nav class="sidebar">
+      <button class="nav-item active" data-view="projects">Projects</button>
+      <button class="nav-item" data-view="workspace">Flowsheet</button>
+      <button class="nav-item" data-view="validation">Validation</button>
+      <button class="nav-item" data-view="assistant">AI Assistant</button>
+      <button class="nav-item" data-view="status">Status</button>
+    </nav>
+
+    <main class="content" id="content"><!-- views render here --></main>
+  </div>
+
+  <div class="toast" id="toast" hidden></div>
+  <script src="app.js"></script>
+</body>
+</html>

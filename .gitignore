@@ -1,0 +1,27 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+coverage.xml
+
+# ProcessForge local data (projects are user data; never committed by default)
+*.pfproj
+!examples/*.pfproj   # ...except the bundled synthetic example project
+/data/
+/.processforge/
+workspaces/
+
+# Editor / OS
+.DS_Store
+.idea/
+.vscode/
+*.swp

@@ -1,0 +1,277 @@
+"""Conservation-law calculations: mass balance and sensible-heat energy balance.
+
+Every result carries:
+  * a numeric residual and a *relative* residual,
+  * a ``balanced`` verdict against explicit tolerances,
+  * an ``assumptions`` list (what we had to assume), and
+  * an ``inputs`` list of the stream/param ids that produced the number (provenance).
+
+The functions raise :class:`~processforge.calc.errors.CalculationError` subclasses
+when inputs are missing or unphysical rather than returning a misleading number.
+"""
+
+from __future__ import annotations
+
+import math
+
+from pydantic import BaseModel, Field
+
+from ..domain.models import Project, Stream
+from .errors import MissingDataError, NumericalError
+from .streams import normalize_composition, total_mass_flow_kg_s
+
+# Default engineering tolerances. Relative tolerance is the primary gate; the
+# absolute floor stops tiny flows from tripping the relative test.
+DEFAULT_REL_TOL = 1e-6
+DEFAULT_ABS_TOL = 1e-9
+DEFAULT_T_REF_K = 298.15  # 25 degC reference for sensible-heat enthalpy
+
+
+class ComponentResidual(BaseModel):
+    component: str
+    mass_in: float
+    mass_out: float
+    residual: float
+    relative_residual: float
+
+
+class MassBalanceResult(BaseModel):
+    node: str
+    basis: str = "kg/s"
+    total_in: float
+    total_out: float
+    residual: float
+    relative_residual: float
+    balanced: bool
+    rel_tol: float
+    abs_tol: float
+    components: list[ComponentResidual] = Field(default_factory=list)
+    assumptions: list[str] = Field(default_factory=list)
+    inputs: list[str] = Field(default_factory=list)
+
+
+class EnergyBalanceResult(BaseModel):
+    node: str
+    basis: str = "W"
+    enthalpy_in: float
+    enthalpy_out: float
+    duty: float
+    residual: float
+    relative_residual: float
+    balanced: bool
+    rel_tol: float
+    reference_temperature_k: float
+    assumptions: list[str] = Field(default_factory=list)
+    inputs: list[str] = Field(default_factory=list)
+
+
+def _relative(residual: float, scale: float) -> float:
+    if scale <= 0:
+        return 0.0 if abs(residual) == 0 else math.inf
+    return abs(residual) / scale
+
+
+def mass_balance_around(
+    project: Project,
+    eq_id: str,
+    *,
+    rel_tol: float = DEFAULT_REL_TOL,
+    abs_tol: float = DEFAULT_ABS_TOL,
+) -> MassBalanceResult:
+    """Overall (and, where possible, per-component) mass balance around a node."""
+    if project.equipment_by_id(eq_id) is None:
+        raise MissingDataError(f"no equipment with id {eq_id!r}", entity=eq_id)
+
+    inlets = project.inlets(eq_id)
+    outlets = project.outlets(eq_id)
+    if not inlets and not outlets:
+        raise MissingDataError("node has no connected streams", entity=eq_id)
+
+    assumptions: list[str] = []
+    inputs: list[str] = [s.id for s in (*inlets, *outlets)]
+
+    total_in = sum(total_mass_flow_kg_s(s) for s in inlets)
+    total_out = sum(total_mass_flow_kg_s(s) for s in outlets)
+    residual = total_in - total_out
+    scale = max(total_in, total_out, abs_tol)
+    rel = _relative(residual, scale)
+    balanced = abs(residual) <= abs_tol or rel <= rel_tol
+
+    components = _component_residuals(inlets, outlets, rel_tol, abs_tol, assumptions)
+
+    return MassBalanceResult(
+        node=eq_id,
+        total_in=total_in,
+        total_out=total_out,
+        residual=residual,
+        relative_residual=rel,
+        balanced=balanced,
+        rel_tol=rel_tol,
+        abs_tol=abs_tol,
+        components=components,
+        assumptions=assumptions,
+        inputs=inputs,
+    )
+
+
+def _component_residuals(
+    inlets: list[Stream],
+    outlets: list[Stream],
+    rel_tol: float,
+    abs_tol: float,
+    assumptions: list[str],
+) -> list[ComponentResidual]:
+    connected = [*inlets, *outlets]
+    # Per-component balance is only meaningful if every connected stream declares a
+    # composition. Otherwise we would be assuming zeros, which could mask an error.
+    if any(not s.composition for s in connected):
+        if any(s.composition for s in connected):
+            assumptions.append(
+                "per-component balance skipped: at least one connected stream "
+                "has no composition"
+            )
+        return []
+
+    comp_ids: set[str] = set()
+    for s in connected:
+        comp_ids.update(s.composition)
+
+    results: list[ComponentResidual] = []
+    for comp_id in sorted(comp_ids):
+        m_in = _component_flow(inlets, comp_id)
+        m_out = _component_flow(outlets, comp_id)
+        res = m_in - m_out
+        scale = max(m_in, m_out, abs_tol)
+        results.append(
+            ComponentResidual(
+                component=comp_id,
+                mass_in=m_in,
+                mass_out=m_out,
+                residual=res,
+                relative_residual=_relative(res, scale),
+            )
+        )
+    return results
+
+
+def _component_flow(streams: list[Stream], comp_id: str) -> float:
+    total = 0.0
+    for s in streams:
+        normalized, _ = normalize_composition(s.composition)
+        total += total_mass_flow_kg_s(s) * normalized.get(comp_id, 0.0)
+    return total
+
+
+def _resolve_cp_j_per_kg_k(project: Project, stream: Stream, assumptions: list[str]) -> float:
+    """Resolve a stream specific heat in J/(kg·K).
+
+    Preference order: explicit stream cp → component-mass-weighted average from
+    component cp values → error. Each path records an assumption.
+    """
+    if stream.cp is not None:
+        return stream.cp.to("J/(kg*K)")
+
+    if stream.composition and all(
+        (c := project.component_by_id(cid)) is not None and c.cp is not None
+        for cid in stream.composition
+    ):
+        normalized, _ = normalize_composition(stream.composition)
+        cp = 0.0
+        for cid, frac in normalized.items():
+            comp = project.component_by_id(cid)
+            assert comp is not None and comp.cp is not None  # guarded above
+            cp += frac * comp.cp.to("J/(kg*K)")
+        assumptions.append(
+            f"cp for stream {stream.id!r} taken as mass-weighted component average"
+        )
+        return cp
+
+    raise MissingDataError(
+        "no specific heat (cp) available on stream or its components",
+        entity=stream.id,
+    )
+
+
+def _enthalpy_flow_w(project: Project, stream: Stream, t_ref_k: float, assumptions: list[str]) -> float:
+    """Sensible-heat enthalpy flow (W) relative to the reference temperature."""
+    if stream.temperature is None:
+        raise MissingDataError("stream has no temperature", entity=stream.id)
+    m = total_mass_flow_kg_s(stream)
+    t_k = stream.temperature.to("K")
+    cp = _resolve_cp_j_per_kg_k(project, stream, assumptions)
+    return m * cp * (t_k - t_ref_k)
+
+
+def energy_balance_around(
+    project: Project,
+    eq_id: str,
+    *,
+    rel_tol: float = DEFAULT_REL_TOL,
+    t_ref_k: float = DEFAULT_T_REF_K,
+) -> EnergyBalanceResult:
+    """Sensible-heat energy balance: H_in + duty - H_out.
+
+    ``duty`` (W) is read from the equipment ``duty`` parameter if present (positive =
+    heat added to the process stream). Work-adding devices can carry a ``power``
+    parameter, which is summed into the duty. This is a deliberately simple
+    sensible-heat model; latent heat, reaction enthalpy, and pressure-enthalpy
+    effects are out of scope for V1 and recorded as assumptions.
+    """
+    eq = project.equipment_by_id(eq_id)
+    if eq is None:
+        raise MissingDataError(f"no equipment with id {eq_id!r}", entity=eq_id)
+
+    inlets = project.inlets(eq_id)
+    outlets = project.outlets(eq_id)
+    if not inlets or not outlets:
+        raise MissingDataError(
+            "energy balance needs at least one inlet and one outlet", entity=eq_id
+        )
+
+    assumptions: list[str] = [
+        "sensible-heat only (no latent heat, reaction, or pressure-enthalpy terms)",
+        f"reference temperature = {t_ref_k} K",
+    ]
+    inputs: list[str] = [s.id for s in (*inlets, *outlets)]
+
+    h_in = sum(_enthalpy_flow_w(project, s, t_ref_k, assumptions) for s in inlets)
+    h_out = sum(_enthalpy_flow_w(project, s, t_ref_k, assumptions) for s in outlets)
+
+    duty = 0.0
+    for pname in ("duty", "power"):
+        if pname in eq.params:
+            duty += eq.params[pname].to("W")
+            inputs.append(f"{eq_id}.{pname}")
+
+    residual = (h_in + duty) - h_out
+    if not math.isfinite(residual):
+        raise NumericalError("energy balance produced a non-finite value", entity=eq_id)
+    scale = max(abs(h_in), abs(h_out), abs(duty), 1.0)
+    rel = _relative(residual, scale)
+    balanced = rel <= rel_tol
+
+    return EnergyBalanceResult(
+        node=eq_id,
+        enthalpy_in=h_in,
+        enthalpy_out=h_out,
+        duty=duty,
+        residual=residual,
+        relative_residual=rel,
+        balanced=balanced,
+        rel_tol=rel_tol,
+        reference_temperature_k=t_ref_k,
+        assumptions=assumptions,
+        inputs=inputs,
+    )
+
+
+__all__ = [
+    "DEFAULT_REL_TOL",
+    "DEFAULT_ABS_TOL",
+    "DEFAULT_T_REF_K",
+    "ComponentResidual",
+    "MassBalanceResult",
+    "EnergyBalanceResult",
+    "mass_balance_around",
+    "energy_balance_around",
+]
