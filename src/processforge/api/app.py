@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Optional
 
 from fastapi import Body, FastAPI, HTTPException
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, Response
 from pydantic import BaseModel
 
 from .. import __version__
@@ -31,6 +31,10 @@ class AgentPlanReq(BaseModel):
 
 class AgentApplyReq(BaseModel):
     proposals: list[dict]
+
+
+class ImportProjectReq(BaseModel):
+    content: str
 
 
 def _serialize_agent(result: AgentResult) -> dict:
@@ -116,6 +120,45 @@ def create_app(service: Optional[ProcessForgeService] = None) -> FastAPI:
     @app.get("/api/projects/{project_id}/mass-balance/{equipment_id}")
     def mass_balance(project_id: str, equipment_id: str) -> dict:
         return _guard(lambda: service.mass_balance(project_id, equipment_id))
+
+    def _download(body, media_type: str, filename: str, *, inline: bool = False) -> Response:
+        disp = "inline" if inline else "attachment"
+        return Response(
+            content=body,
+            media_type=media_type,
+            headers={"Content-Disposition": f'{disp}; filename="{filename}"'},
+        )
+
+    @app.get("/api/projects/{project_id}/export/streams.csv")
+    def export_streams(project_id: str) -> Response:
+        text = _guard(lambda: service.export_streams_csv(project_id))
+        return _download(text, "text/csv", f"{project_id}-streams.csv")
+
+    @app.get("/api/projects/{project_id}/export/equipment.csv")
+    def export_equipment(project_id: str) -> Response:
+        text = _guard(lambda: service.export_equipment_csv(project_id))
+        return _download(text, "text/csv", f"{project_id}-equipment.csv")
+
+    @app.get("/api/projects/{project_id}/export/flowsheet.svg")
+    def export_svg(project_id: str) -> Response:
+        svg = _guard(lambda: service.export_flowsheet_svg(project_id))
+        # Inline so the UI can embed it; still downloadable via the browser.
+        return _download(svg, "image/svg+xml", f"{project_id}-flowsheet.svg", inline=True)
+
+    @app.get("/api/projects/{project_id}/export/report.pdf")
+    def export_pdf(project_id: str) -> Response:
+        pdf = _guard(lambda: service.export_report_pdf(project_id))
+        return _download(pdf, "application/pdf", f"{project_id}-report.pdf")
+
+    @app.get("/api/projects/{project_id}/export/project.json")
+    def export_json(project_id: str) -> Response:
+        text = _guard(lambda: service.export_json(project_id))
+        return _download(text, "application/json", f"{project_id}.pfproj.json")
+
+    @app.post("/api/projects/import")
+    def import_project(req: ImportProjectReq) -> dict:
+        project = _guard(lambda: service.import_json(req.content))
+        return project.model_dump(mode="json")
 
     @app.post("/api/projects/{project_id}/agent/plan")
     def agent_plan(project_id: str, req: AgentPlanReq) -> dict:

@@ -51,7 +51,7 @@ class _RunawayProvider(ModelProvider):
     def availability(self):
         return True, "fake"
 
-    def generate(self, messages, tools=None, *, temperature=0.0):
+    def generate(self, messages, tools=None, *, temperature=0.0, max_tokens=None):
         return ProviderResponse(
             provider=self.name, model="runaway-1",
             tool_calls=[ToolCall("get_project", {}) for _ in range(self.calls_per)],
@@ -68,3 +68,61 @@ def test_agent_is_toolcall_bounded():
     orch = Orchestrator(_RunawayProvider(calls_per=100), AgentConfig(max_steps=8, max_tool_calls=32))
     res = orch.plan("go", new_project("b"))
     assert len([e for e in res.executed]) == 32  # hard cap on tool calls
+
+
+class _RecordingProvider(ModelProvider):
+    """Records the generation bound it was handed, then finishes immediately."""
+
+    name = "recording"
+
+    def __init__(self):
+        self.seen_max_tokens: list = []
+
+    def availability(self):
+        return True, "fake"
+
+    def generate(self, messages, tools=None, *, temperature=0.0, max_tokens=None):
+        self.seen_max_tokens.append(max_tokens)
+        return ProviderResponse(provider=self.name, model="rec-1", text="done")
+
+
+def test_agent_passes_generation_bound():
+    prov = _RecordingProvider()
+    Orchestrator(prov, AgentConfig(max_tokens=321)).plan("go", new_project("b"))
+    assert prov.seen_max_tokens == [321]  # the orchestrator always bounds generation
+
+
+class _ScriptedProvider(ModelProvider):
+    """Yields a fixed list of tool-call batches, then a final text turn."""
+
+    name = "scripted"
+
+    def __init__(self, batches):
+        self.batches = list(batches)
+
+    def availability(self):
+        return True, "fake"
+
+    def generate(self, messages, tools=None, *, temperature=0.0, max_tokens=None):
+        calls = self.batches.pop(0) if self.batches else []
+        return ProviderResponse(provider=self.name, model="scripted-1",
+                                text="" if calls else "done", tool_calls=calls)
+
+
+def test_agent_coerces_string_null_refs():
+    # A small model may emit the JSON string "null" for a plant feed/product.
+    batch = [
+        ToolCall("add_equipment", {"id": "M1", "kind": "mixer"}),
+        ToolCall("add_stream", {"id": "F1", "source": "null", "target": "M1",
+                                "mass_flow": {"value": 2.0, "unit": "kg/s"}}),
+        ToolCall("add_stream", {"id": "P1", "source": "M1", "target": "null",
+                                "mass_flow": {"value": 2.0, "unit": "kg/s"}}),
+    ]
+    res = Orchestrator(_ScriptedProvider([batch])).plan("build", new_project("c"))
+    preview = res.preview_project
+    assert [s.id for s in preview.feeds()] == ["F1"]       # "null" source -> feed
+    assert [s.id for s in preview.products()] == ["P1"]    # "null" target -> product
+    assert preview.stream_by_id("F1").source is None
+    assert preview.stream_by_id("P1").target is None
+    # both writes became approval-gated proposals
+    assert {p.tool for p in res.proposals} == {"add_equipment", "add_stream"}

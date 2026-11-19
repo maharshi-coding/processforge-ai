@@ -88,6 +88,22 @@ views.projects = async () => {
       toast("Created " + p.id); await openProject(p.id); go("workspace"); }
     catch (e) { toast(e.message); }
   };
+
+  const imp = el(`<div class="card"><h2>Import project</h2>
+    <p class="sub">Load a project from a ProcessForge JSON file. It is validated against the typed model and imported under a new id (never overwrites an existing project).</p>
+    <div class="btn-row"><input type="file" id="imp-file" accept=".json,.pfproj,application/json"/>
+    <button class="btn" id="imp-go">Import</button></div></div>`);
+  c.append(imp);
+  imp.querySelector("#imp-go").onclick = async () => {
+    const f = imp.querySelector("#imp-file").files[0];
+    if (!f) return toast("Choose a JSON file first");
+    let content;
+    try { content = await f.text(); } catch (e) { return toast("Cannot read file: " + e.message); }
+    try { const p = await api("/api/projects/import", { method: "POST", body: { content } });
+      toast("Imported " + p.id); await openProject(p.id); go("workspace"); }
+    catch (e) { toast(e.message); }
+  };
+
   const list = el(`<div class="card"><h2>Saved projects</h2><div class="list" id="p-list"></div></div>`);
   c.append(list);
   const lst = list.querySelector("#p-list");
@@ -175,7 +191,23 @@ views.workspace = async () => {
     }
     c.append(sed);
   }
+
+  c.append(buildExportCard(state.projectId));
 };
+
+function buildExportCard(pid) {
+  const base = `/api/projects/${pid}/export`;
+  const card = el(`<div class="card"><h2>Export</h2>
+    <p class="sub">Reports are drafts for human review — each states its assumptions, units, validation findings, revision, timestamp, and the calculations ProcessForge does not perform.</p>
+    <div class="btn-row">
+      <a class="btn secondary" href="${base}/streams.csv" download>Streams CSV</a>
+      <a class="btn secondary" href="${base}/equipment.csv" download>Equipment CSV</a>
+      <a class="btn secondary" href="${base}/flowsheet.svg" download>Flowsheet SVG</a>
+      <a class="btn" href="${base}/report.pdf" download>PDF report</a>
+      <a class="btn secondary" href="${base}/project.json" download>Project JSON</a>
+    </div></div>`);
+  return card;
+}
 
 function buildFlowsheet(project) {
   const wrap = el(`<div class="card"><h2>Process graph</h2></div>`);

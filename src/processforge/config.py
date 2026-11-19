@@ -28,7 +28,7 @@ class Settings:
     strict_offline: bool = field(default_factory=lambda: _env_bool("PROCESSFORGE_STRICT_OFFLINE", False))
     allow_cloud: bool = field(default_factory=lambda: _env_bool("PROCESSFORGE_ALLOW_CLOUD", False))
     ollama_host: str = field(default_factory=lambda: os.environ.get("OLLAMA_HOST", "http://127.0.0.1:11434"))
-    model: str = field(default_factory=lambda: os.environ.get("PROCESSFORGE_MODEL", "qwen2.5:3b-instruct"))
+    model: str = field(default_factory=lambda: os.environ.get("PROCESSFORGE_MODEL", "qwen2.5:3b"))
     server_host: str = field(default_factory=lambda: os.environ.get("PROCESSFORGE_HOST", "127.0.0.1"))
     server_port: int = field(default_factory=lambda: int(os.environ.get("PROCESSFORGE_PORT", "8765")))
 

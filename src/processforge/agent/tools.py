@@ -52,6 +52,18 @@ def _unit(d: Optional[dict]) -> Optional[UnitValue]:
     return UnitValue(**d)
 
 
+# Small local models sometimes emit the JSON string "null" (or "none"/"") instead of
+# a real null for a plant feed/product. An equipment id is never legitimately one of
+# these, so coercing them to None is safe and makes the agent robust to that quirk.
+_NULL_STRINGS = {"null", "none", "nil", ""}
+
+
+def _norm_ref(value):
+    if isinstance(value, str) and value.strip().lower() in _NULL_STRINGS:
+        return None
+    return value
+
+
 _UNITVALUE_SCHEMA = {
     "type": "object",
     "properties": {"value": {"type": "number"}, "unit": {"type": "string"}},
@@ -129,8 +141,8 @@ class EngineeringTools:
         stream = Stream(
             id=args.get("id") or new_id("S"),
             name=args.get("name", ""),
-            source=args.get("source"),
-            target=args.get("target"),
+            source=_norm_ref(args.get("source")),
+            target=_norm_ref(args.get("target")),
             mass_flow=_unit(args.get("mass_flow")),
             temperature=_unit(args.get("temperature")),
             pressure=_unit(args.get("pressure")),
@@ -148,7 +160,10 @@ class EngineeringTools:
         data = stream.model_dump()
         for field_name in ("name", "source", "target", "composition"):
             if field_name in args:
-                data[field_name] = args[field_name]
+                value = args[field_name]
+                if field_name in ("source", "target"):
+                    value = _norm_ref(value)
+                data[field_name] = value
         for field_name in ("mass_flow", "temperature", "pressure", "cp"):
             if field_name in args:
                 data[field_name] = args[field_name]  # dict {value, unit} or None

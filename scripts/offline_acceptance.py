@@ -25,7 +25,11 @@ from processforge.security.paths import Workspace
 
 def main() -> int:
     tmp = Path(tempfile.mkdtemp(prefix="pf-offline-"))
-    settings = Settings(home=tmp, strict_offline=True)
+    # Pin to the deterministic offline planner (point Ollama at an unused loopback
+    # port so availability() fails fast and select_provider falls back). This keeps
+    # the regression stable whether or not a local model is installed; the real-LLM
+    # offline path is covered by scripts/offline_llm_acceptance.py.
+    settings = Settings(home=tmp, strict_offline=True, ollama_host="http://127.0.0.1:1")
     guard = StrictOfflineGuard(allowed_hosts={"127.0.0.1"})  # loopback only
     guard.enable()
     try:

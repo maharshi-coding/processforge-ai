@@ -87,12 +87,15 @@ input, select, textarea {
   background: var(--bg); color: var(--text); font-family: var(--sans); font-size: 14px;
 }
 textarea { resize: vertical; min-height: 64px; font-family: var(--mono); }
-button.btn {
+.btn {
   background: var(--accent); color: var(--accent-ink); border: none; border-radius: 8px;
   padding: 9px 16px; font-weight: 600; cursor: pointer; font-size: 14px;
+  display: inline-flex; align-items: center; text-decoration: none; line-height: 1;
 }
-button.btn.secondary { background: var(--panel-2); color: var(--text); border: 1px solid var(--border); }
-button.btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.btn.secondary { background: var(--panel-2); color: var(--text); border: 1px solid var(--border); }
+.btn:disabled { opacity: 0.5; cursor: not-allowed; }
+a.btn:hover { filter: brightness(1.06); }
+input[type="file"] { font-size: 13px; color: var(--muted); max-width: 260px; }
 .btn-row { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
 
 .list { display: flex; flex-direction: column; gap: 8px; }

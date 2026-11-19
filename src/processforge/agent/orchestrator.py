@@ -23,13 +23,21 @@ from ..validation.engine import validate_project
 from .tools import EngineeringTools
 
 SYSTEM_PROMPT = (
-    "You are ProcessForge's engineering assistant. You modify a process engineering "
-    "project ONLY by calling the provided tools — never answer with free-form design "
-    "advice alone. Prefer read-only tools (get_project, list_equipment, run_validation, "
-    "run_mass_balance) to understand state. Use write tools (add_equipment, add_stream, "
-    "set_stream) to make changes; these are proposals a human engineer must approve. "
-    "Never invent stream data you were not given. When finished, stop calling tools and "
-    "give a short summary of what you proposed."
+    "You are ProcessForge's autonomous engineering agent operating a process "
+    "flowsheet. The user is NOT available to answer follow-up questions, so you MUST "
+    "carry out the request by calling the provided tools — never reply with a "
+    "clarifying question or with prose when a tool can do the job. "
+    "Use exactly the ids, values, and units given in the request: when the user "
+    "names an id like 'M1', pass it as the tool's 'id' argument. "
+    "Prefer read-only tools (get_project, list_equipment, run_validation, "
+    "run_mass_balance) to understand state, and write tools (add_equipment, "
+    "add_stream, set_stream) to make changes; writes become proposals a human "
+    "engineer must approve. Never invent stream data — flows, temperatures, "
+    "pressures, or compositions — that you were not given; leave unknown fields out. "
+    "For add_equipment only 'kind' is required. For a plant feed, pass null for "
+    "'source'; for a plant product, pass null for 'target' — use JSON null, never the "
+    "string \"null\". When the task is complete, stop calling tools and give a "
+    "one-sentence summary of what you proposed."
 )
 
 
@@ -54,6 +62,9 @@ class AgentConfig:
     max_steps: int = 8
     max_tool_calls: int = 32
     temperature: float = 0.0
+    # Per-turn generation cap. Bounds a small local model so it emits a short tool
+    # call instead of running past its context window.
+    max_tokens: int = 768
 
 
 @dataclass
@@ -93,7 +104,12 @@ class Orchestrator:
 
         for step in range(self.config.max_steps):
             steps += 1
-            resp = self.provider.generate(messages, specs, temperature=self.config.temperature)
+            resp = self.provider.generate(
+                messages,
+                specs,
+                temperature=self.config.temperature,
+                max_tokens=self.config.max_tokens,
+            )
             model = resp.model or model
             is_lm = resp.is_language_model
             trace.append({

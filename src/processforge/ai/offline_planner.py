@@ -69,6 +69,7 @@ class OfflineRuleBasedPlanner(ModelProvider):
         tools: Optional[list[ToolSpec]] = None,
         *,
         temperature: float = 0.0,
+        max_tokens: Optional[int] = None,  # accepted for interface parity; not a token model
     ) -> ProviderResponse:
         tool_names = {t.name for t in (tools or [])}
 

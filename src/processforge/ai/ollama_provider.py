@@ -19,7 +19,7 @@ from .provider import ChatMessage, ModelProvider, ProviderResponse, ToolCall, To
 class OllamaProvider(ModelProvider):
     name = "ollama"
 
-    def __init__(self, host: str = "http://127.0.0.1:11434", model: str = "qwen2.5:3b-instruct",
+    def __init__(self, host: str = "http://127.0.0.1:11434", model: str = "qwen2.5:3b",
                  timeout: float = 120.0) -> None:
         self.host = host.rstrip("/")
         self.model = model
@@ -32,10 +32,25 @@ class OllamaProvider(ModelProvider):
         except Exception as exc:  # connection refused, timeout, DNS, offline guard…
             return False, f"Ollama not reachable at {self.host}: {exc}"
         tags = resp.json().get("models", [])
-        names = {m.get("name") for m in tags}
-        # Ollama tags often carry a ":latest" suffix; match loosely.
-        if self.model in names or any(str(n).split(":")[0] == self.model.split(":")[0] for n in names):
+        names = [m.get("name") for m in tags if m.get("name")]
+        if self.model in names:
             return True, f"Ollama ready at {self.host}, model {self.model!r} available"
+        # Ollama requires the exact tag at generate() time. If the requested base name
+        # (e.g. "qwen2.5:3b-instruct") isn't an exact tag but a sibling tag of the same
+        # base ("qwen2.5:3b") is installed, resolve to it so inference actually runs
+        # rather than 404-ing on a tag that only "loosely" matched.
+        base = self.model.split(":")[0]
+        siblings = sorted(n for n in names if str(n).split(":")[0] == base)
+        if siblings:
+            resolved = siblings[0]
+            if resolved != self.model:
+                requested = self.model
+                self.model = resolved
+                return True, (
+                    f"Ollama ready at {self.host}; requested {requested!r} not pulled, "
+                    f"using installed {resolved!r}"
+                )
+            return True, f"Ollama ready at {self.host}, model {resolved!r} available"
         return (
             False,
             f"Ollama reachable but model {self.model!r} not pulled. "
@@ -57,12 +72,18 @@ class OllamaProvider(ModelProvider):
         tools: Optional[list[ToolSpec]] = None,
         *,
         temperature: float = 0.0,
+        max_tokens: Optional[int] = None,
     ) -> ProviderResponse:
+        options: dict = {"temperature": temperature}
+        if max_tokens is not None:
+            # Ollama's generation cap. Without it a small model can run past the
+            # context window instead of emitting a short tool call.
+            options["num_predict"] = max_tokens
         payload: dict = {
             "model": self.model,
             "messages": self._to_wire(messages),
             "stream": False,
-            "options": {"temperature": temperature},
+            "options": options,
         }
         if tools:
             payload["tools"] = [t.to_openai() for t in tools]

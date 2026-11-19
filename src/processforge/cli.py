@@ -131,6 +131,109 @@ def cmd_validate(args) -> int:
     return 0 if report.ok() else 2
 
 
+def cmd_setup(args) -> int:
+    """Guided first-run: check hardware, Ollama, the model, and offline readiness."""
+    import platform
+    import shutil
+    import subprocess
+
+    from .ai.ollama_provider import OllamaProvider
+
+    settings = get_settings(refresh=True)
+    print("ProcessForge AI — first-run setup\n")
+    print(f"  platform : {platform.system()} {platform.machine()} · Python {platform.python_version()}")
+    print(f"  workspace: {settings.workspace_root}")
+    print(f"  model    : {settings.model}  (host {settings.ollama_host})")
+
+    ollama = shutil.which("ollama")
+    print(f"  ollama   : {'found at ' + ollama if ollama else 'NOT installed'}")
+    if not ollama:
+        print("    → Install a local model runtime: https://ollama.com")
+        print("      macOS: brew install ollama   then:  ollama serve")
+
+    prov = OllamaProvider(host=settings.ollama_host, model=settings.model)
+    ok, detail = prov.availability()
+    print(f"  local AI : {detail}")
+    if ollama and not ok and "not pulled" in detail and not settings.strict_offline:
+        if args.pull:
+            print(f"    pulling {settings.model} (first time downloads ~2 GB)…")
+            try:
+                subprocess.run([ollama, "pull", settings.model], check=False)
+            except OSError as exc:
+                print(f"    pull failed: {exc}")
+            ok, detail = prov.availability()
+            print(f"    after pull: {detail}")
+        else:
+            print(f"    → run:  ollama pull {settings.model}   (or re-run: processforge setup --pull)")
+    elif ollama and not ok and "not reachable" in detail:
+        print("    → start the model server:  ollama serve   (then re-run setup)")
+
+    report = preflight(settings)
+    print(f"\n  offline readiness: {'READY' if report['ok'] else 'NOT READY'}")
+    for c in report["checks"]:
+        flag = "ok  " if c["ok"] else ("FAIL" if c["required"] else "warn")
+        print(f"    [{flag}] {c['name']}: {c['detail']}")
+
+    print("\nNext steps:")
+    print("  1. Start the workspace:   processforge serve")
+    print("  2. Open in your browser:  http://127.0.0.1:8765")
+    print("  3. (Optional) strict offline:  PROCESSFORGE_STRICT_OFFLINE=1 processforge serve")
+    if not args.json:
+        return 0 if report["ok"] else 1
+    _print({"ready": report["ok"], "ollama": bool(ollama), "local_ai_ok": ok,
+            "detail": detail, "model": settings.model}, True)
+    return 0 if report["ok"] else 1
+
+
+def cmd_export(args) -> int:
+    from .api.service import ProcessForgeService, ServiceError
+
+    svc = ProcessForgeService()
+    binary = args.format == "pdf"
+    try:
+        if args.format == "streams-csv":
+            data = svc.export_streams_csv(args.project_id)
+        elif args.format == "equipment-csv":
+            data = svc.export_equipment_csv(args.project_id)
+        elif args.format == "svg":
+            data = svc.export_flowsheet_svg(args.project_id)
+        elif args.format == "json":
+            data = svc.export_json(args.project_id)
+        else:  # pdf
+            data = svc.export_report_pdf(args.project_id)
+    except ServiceError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    if args.out:
+        with open(args.out, "wb" if binary else "w") as fh:
+            fh.write(data)
+        print(f"wrote {args.format} -> {args.out}")
+    elif binary:
+        print("error: --out is required for pdf output", file=sys.stderr)
+        return 1
+    else:
+        sys.stdout.write(data)
+    return 0
+
+
+def cmd_import(args) -> int:
+    from .api.service import ProcessForgeService, ServiceError
+
+    try:
+        text = open(args.file, encoding="utf-8").read()
+    except OSError as exc:
+        print(f"error: cannot read {args.file}: {exc}", file=sys.stderr)
+        return 1
+    try:
+        project = ProcessForgeService().import_json(text)
+    except ServiceError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    print(f"imported '{project.name}' as {project.id} "
+          f"(equipment={len(project.equipment)}, streams={len(project.streams)})")
+    return 0
+
+
 def cmd_serve(args) -> int:
     import uvicorn
 
@@ -158,6 +261,11 @@ def build_parser() -> argparse.ArgumentParser:
     def add_json(p):
         p.add_argument("--json", action="store_true", help="emit JSON")
 
+    p = sub.add_parser("setup", help="guided first-run check (hardware, model, readiness)")
+    p.add_argument("--pull", action="store_true", help="pull the configured model if missing")
+    add_json(p)
+    p.set_defaults(func=cmd_setup)
+
     p = sub.add_parser("preflight", help="offline readiness check")
     add_json(p)
     p.set_defaults(func=cmd_preflight)
@@ -179,6 +287,17 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("project_id")
     add_json(p)
     p.set_defaults(func=cmd_validate)
+
+    p = sub.add_parser("export", help="export a project as csv/svg/pdf/json")
+    p.add_argument("project_id")
+    p.add_argument("--format", required=True,
+                   choices=["streams-csv", "equipment-csv", "svg", "pdf", "json"])
+    p.add_argument("--out", default=None, help="output file (stdout for text formats if omitted)")
+    p.set_defaults(func=cmd_export)
+
+    p = sub.add_parser("import", help="import a project from a JSON file")
+    p.add_argument("file", help="path to a project JSON file")
+    p.set_defaults(func=cmd_import)
 
     p = sub.add_parser("serve", help="run the local web app (loopback)")
     p.add_argument("--host", default=None)

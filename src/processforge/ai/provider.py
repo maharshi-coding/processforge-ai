@@ -68,7 +68,14 @@ class ModelProvider(ABC):
         tools: Optional[list[ToolSpec]] = None,
         *,
         temperature: float = 0.0,
+        max_tokens: Optional[int] = None,
     ) -> ProviderResponse:
+        """Generate the next turn.
+
+        ``max_tokens`` bounds the response length. It matters for small local
+        models, which can otherwise run away generating thousands of tokens instead
+        of a short tool call; the orchestrator always sets it.
+        """
         ...
 
 

@@ -1,0 +1,43 @@
+{
+  "model": "qwen2.5:3b",
+  "host": "http://127.0.0.1:11434",
+  "tasks": [
+    {
+      "task": "single_equipment",
+      "wall_s": 1.69,
+      "steps": 2,
+      "tool_calls": 1,
+      "tool_ok": 1,
+      "task_success": true
+    },
+    {
+      "task": "blend_two_feeds",
+      "wall_s": 11.09,
+      "steps": 2,
+      "tool_calls": 5,
+      "tool_ok": 5,
+      "task_success": true
+    },
+    {
+      "task": "set_temperature",
+      "wall_s": 1.65,
+      "steps": 2,
+      "tool_calls": 1,
+      "tool_ok": 1,
+      "task_success": true
+    },
+    {
+      "task": "inspect_readonly",
+      "wall_s": 1.79,
+      "steps": 2,
+      "tool_calls": 1,
+      "tool_ok": 1,
+      "task_success": true
+    }
+  ],
+  "task_success_rate": 1.0,
+  "tool_call_success_rate": 1.0,
+  "mean_wall_s": 4.05,
+  "tokens_per_s_generation": 72.5,
+  "model_resident_gb": 2.16
+}

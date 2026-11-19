@@ -41,6 +41,7 @@ src/processforge/
   persistence/   JSON project format + SQLite index, schema versioning/migration
   ai/            provider-independent engine: Ollama / OpenAI-compatible / offline
   agent/         bounded tool-calling orchestrator (read-only default, approval gate)
+  export/        CSV / SVG flowsheet / PDF report / validated JSON import-export
   security/      strict-offline network guard, workspace path jail
   api/           FastAPI local service (binds to loopback)
   cli.py         command-line entry point
@@ -52,23 +53,30 @@ boundaries.
 
 ## Install
 
-Requires Python 3.11+ (3.12 recommended). We use [`uv`](https://docs.astral.sh/uv/)
-but plain `pip`/`venv` works too.
+**One command** (creates the venv, installs, starts a local model server if you
+have one, pulls a small model, and runs the readiness check — no sudo):
+
+```bash
+./scripts/install.sh
+```
+
+Or manually (Python 3.11+, 3.12 recommended; uses [`uv`](https://docs.astral.sh/uv/),
+but `pip`/`venv` works too):
 
 ```bash
 uv venv --python 3.12 .venv
 uv pip install --python .venv/bin/python -e ".[dev]"
 ```
 
-## Run
-
-Offline readiness check (verifies models/runtime/deps before you disconnect):
+Then run the guided first-run check (hardware, local model, offline readiness):
 
 ```bash
-.venv/bin/processforge preflight
+.venv/bin/processforge setup
 ```
 
-Start the local app (binds to 127.0.0.1 only) and open the printed URL:
+## Run
+
+Start the local app (binds to 127.0.0.1 only) and open `http://127.0.0.1:8765`:
 
 ```bash
 .venv/bin/processforge serve
@@ -79,6 +87,18 @@ Build the bundled demo project from the CLI, run calculations and validation:
 ```bash
 .venv/bin/processforge demo
 ```
+
+Export a project (also available as buttons in the web UI) or import one:
+
+```bash
+.venv/bin/processforge export <project_id> --format pdf --out report.pdf
+.venv/bin/processforge export <project_id> --format streams-csv
+.venv/bin/processforge import project.json
+```
+
+Formats: `streams-csv`, `equipment-csv`, `svg` (flowsheet), `pdf` (full engineering
+summary), `json`. Every report states its assumptions, units, validation findings,
+revision, timestamp, and the calculations ProcessForge does **not** perform.
 
 ## Offline & strict mode
 
@@ -96,8 +116,14 @@ local runtime and pull a small tool-capable model, e.g.:
 
 ```bash
 # install Ollama from https://ollama.com, then:
-ollama pull qwen2.5:3b-instruct
+ollama pull qwen2.5:3b
 ```
+
+This is the default and has been benchmarked on an 8 GB Apple M2: the local model
+reliably drives the engineering tools (100% tool-call success on the benchmark set,
+~1.7–11 s per task, ~2.2 GB resident). See
+[`docs/MODEL_BENCHMARKS.md`](docs/MODEL_BENCHMARKS.md) for the full, reproducible
+measurements, and [`docs/LOCAL_AI.md`](docs/LOCAL_AI.md) for how the integration works.
 
 Model weights are **not** bundled and each has its own license — review it before
 commercial use ([`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)). When no model

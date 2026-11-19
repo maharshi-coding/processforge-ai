@@ -15,6 +15,15 @@ from ..ai.provider import ToolCall
 from ..config import Settings, get_settings
 from ..diagnostics import preflight
 from ..domain.models import Project, new_project
+from ..export import (
+    ProjectImportError,
+    equipment_csv,
+    export_project_json,
+    flowsheet_svg,
+    import_project_json,
+    streams_csv,
+    summary_pdf_bytes,
+)
 from ..persistence.store import ProjectStore
 from ..security.paths import Workspace
 from ..validation.engine import validate_project
@@ -102,6 +111,31 @@ class ProcessForgeService:
         if not result.ok:
             raise ServiceError(result.error or "mass balance failed")
         return result.data
+
+    # -- export / import ---------------------------------------------------
+    def export_streams_csv(self, project_id: str) -> str:
+        return streams_csv(self.load(project_id))
+
+    def export_equipment_csv(self, project_id: str) -> str:
+        return equipment_csv(self.load(project_id))
+
+    def export_flowsheet_svg(self, project_id: str) -> str:
+        return flowsheet_svg(self.load(project_id))
+
+    def export_report_pdf(self, project_id: str) -> bytes:
+        return summary_pdf_bytes(self.load(project_id))
+
+    def export_json(self, project_id: str) -> str:
+        return export_project_json(self.load(project_id))
+
+    def import_json(self, text: str) -> Project:
+        """Import a project from JSON under a fresh id, then persist it."""
+        try:
+            project = import_project_json(text, assign_new_id=True)
+        except ProjectImportError as exc:
+            raise ServiceError(str(exc)) from exc
+        self.store.save(project)
+        return project
 
     # -- agent -------------------------------------------------------------
     def agent_plan(self, project_id: str, request: str) -> AgentResult:
