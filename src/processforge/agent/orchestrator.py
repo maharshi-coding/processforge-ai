@@ -82,6 +82,9 @@ class AgentResult:
     trace: list[dict]
     # Source classification for every material parameter the proposals would write.
     provenance: list[dict] = field(default_factory=list)
+    # Project revision the review (proposals + provenance) was computed against. The
+    # apply gate uses it to refuse replaying an approved review onto a changed project.
+    base_revision: int = 0
 
 
 class Orchestrator:
@@ -90,6 +93,7 @@ class Orchestrator:
         self.config = config or AgentConfig()
 
     def plan(self, request: str, project: Project) -> AgentResult:
+        base_revision = project.revision
         preview = project.model_copy(deep=True)
         tools = EngineeringTools(preview)
         specs = tools.specs()
@@ -163,6 +167,7 @@ class Orchestrator:
             },
             trace=trace,
             provenance=provenance.to_list(),
+            base_revision=base_revision,
         )
 
     def apply(
@@ -173,6 +178,7 @@ class Orchestrator:
         *,
         request: str = "",
         approved: Optional[list] = None,
+        base_revision: Optional[int] = None,
     ) -> dict:
         """Replay approved write proposals, strip unsupported (AI-invented) values that
         the user did not approve, then validate/persist.
@@ -181,8 +187,32 @@ class Orchestrator:
         ``approved`` lists ``(entity, property)`` pairs the user explicitly accepted as
         assumptions, which are kept. Flagged values not in ``approved`` are removed so
         they never enter the persisted engineering model.
+
+        ``base_revision`` is the project revision the engineer reviewed (from
+        ``plan``). If the live project has moved on, the review is stale: nothing is
+        replayed or persisted, and the caller is told to re-plan against the current
+        project. This stops an approved review from being applied to a different
+        project state than the one that was actually inspected.
         """
         approved = approved or []
+        if base_revision is not None and project.revision != base_revision:
+            return {
+                "applied": [],
+                "stale": True,
+                "expected_revision": base_revision,
+                "actual_revision": project.revision,
+                "provenance": [],
+                "stripped": [],
+                "ok": None,
+                "counts": {},
+                "findings": [],
+                "revision": project.revision,
+                "message": (
+                    "Project changed since this plan was reviewed "
+                    f"(reviewed revision {base_revision}, current {project.revision}). "
+                    "Re-run the plan and review the proposals against the current project."
+                ),
+            }
         tools = EngineeringTools(project)
         applied = []
         for p in proposals:
@@ -202,6 +232,7 @@ class Orchestrator:
             store.record_validation(report)
         return {
             "applied": applied,
+            "stale": False,
             "provenance": prov.to_list(),
             "stripped": stripped,
             "ok": report.ok(),

@@ -353,18 +353,18 @@ function renderPlan(out, plan) {
   for (const p of plan.proposals) out.append(el(`<div class="proposal">${esc(p.tool)} ${esc(JSON.stringify(p.arguments))}</div>`));
 
   const prov = plan.provenance || [];
-  const flagged = prov.filter(i => i.provenance === "unsupported_ai");
+  const flagged = prov.filter(i => i.flagged);
   if (prov.length) {
     const pw = el(`<div style="margin-top:14px"><h2>Parameter sources</h2>
-      <p class="sub">Every material value is traced to its source. <b>AI-invented</b> values (no legitimate source) are removed on apply unless you approve them; verified derivations are kept.</p>
+      <p class="sub">Every material value is traced to its source. <b>AI-invented</b> values (no legitimate source) and <b>unverified</b> derivations (a balance that does not close, cannot be evaluated, or rests on fabricated inputs) are removed on apply unless you acknowledge them; verified derivations from authorized inputs are kept.</p>
       <div class="list" id="prov-list"></div></div>`);
     const pl = pw.querySelector("#prov-list");
     for (const i of prov) {
-      const canApprove = i.provenance === "unsupported_ai";
+      const canApprove = i.flagged;
       pl.append(el(`<div class="prov-item">
         <div><span class="mono">${esc(i.entity)}.${esc(i.property)}</span> = <b>${esc(i.value)}</b> ${provBadge(i.provenance)}</div>
         <div class="sub">${esc(i.justification)}</div>
-        ${canApprove ? `<label class="prov-approve"><input type="checkbox" class="prov-chk" data-entity="${esc(i.entity)}" data-prop="${esc(i.property)}"/> approve as assumption (keep this value)</label>` : ""}
+        ${canApprove ? `<label class="prov-approve"><input type="checkbox" class="prov-chk" data-entity="${esc(i.entity)}" data-prop="${esc(i.property)}"/> acknowledge &amp; keep (not evidence-backed)</label>` : ""}
       </div>`));
     }
     out.append(pw);
@@ -375,7 +375,7 @@ function renderPlan(out, plan) {
     <span class="badge ${pv.counts.error?'error':'ok'}">${pv.counts.error} error</span>
     <span class="badge warning">${pv.counts.warning} warning</span>
     <span class="badge info">${pv.counts.info} info</span>
-    ${flagged.length?`<span class="badge error">${flagged.length} AI-invented</span>`:""}
+    ${flagged.length?`<span class="badge error">${flagged.length} to remove</span>`:""}
     <span class="chip">preview before the provenance gate</span></div>`));
   if (!plan.proposals.length) { out.append(el(`<div class="note">Nothing to apply.</div>`)); return; }
 
@@ -388,14 +388,21 @@ function renderPlan(out, plan) {
     const approved = Array.from(out.querySelectorAll(".prov-chk:checked")).map(c => [c.dataset.entity, c.dataset.prop]);
     try {
       const r = await api(`/api/projects/${state.projectId}/agent/apply`, { method: "POST",
-        body: { proposals: plan.proposals, request: state.planRequest || "", approved } });
+        body: { proposals: plan.proposals, request: state.planRequest || "", approved,
+                base_revision: plan.base_revision } });
+      if (r.stale) {
+        applyOut.innerHTML = `<div class="finding warning"><div class="title">Project changed since this plan was reviewed</div>
+          <div class="expl">${esc(r.message || "Re-run the plan and review against the current project.")}</div></div>`;
+        toast("Project changed — re-run the plan");
+        state.plan = null; await openProject(state.projectId); return;
+      }
       const stripped = r.stripped || [];
       let html = `<div class="finding ${r.counts.error?'error':'info'}"><div class="title">Applied — project now rev ${r.revision}</div>`;
-      if (stripped.length) html += `<div class="expl">Provenance gate removed ${stripped.length} AI-invented value(s): ${stripped.map(s=>esc(s.entity+"."+s.property)+" ("+esc(s.value)+")").join(", ")}.</div>`;
-      else html += `<div class="expl">No AI-invented values to remove.</div>`;
+      if (stripped.length) html += `<div class="expl">Provenance gate removed ${stripped.length} non-evidence-backed value(s): ${stripped.map(s=>esc(s.entity+"."+s.property)+" ("+esc(s.value)+")").join(", ")}.</div>`;
+      else html += `<div class="expl">No non-evidence-backed values to remove.</div>`;
       html += `<div class="sugg">Final validation: ${r.counts.error} error, ${r.counts.warning} warning, ${r.counts.info} info</div></div>`;
       applyOut.innerHTML = html;
-      toast(stripped.length ? `Applied; ${stripped.length} invented value(s) removed` : `Applied — rev ${r.revision}`);
+      toast(stripped.length ? `Applied; ${stripped.length} value(s) removed` : `Applied — rev ${r.revision}`);
       state.plan = null; await openProject(state.projectId);
     } catch (e) { toast(e.message); }
   };

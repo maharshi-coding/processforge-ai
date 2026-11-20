@@ -146,12 +146,14 @@ class ProcessForgeService:
         return Orchestrator(provider).plan(request.strip(), project)
 
     def agent_apply(self, project_id: str, proposals: list[dict], request: str = "",
-                    approved: Optional[list] = None) -> dict:
+                    approved: Optional[list] = None,
+                    base_revision: Optional[int] = None) -> dict:
         project = self.load(project_id)
         provider, _ = select_provider(self.settings)
         parsed = [Proposal(tool=p["tool"], arguments=p.get("arguments", {})) for p in proposals]
         return Orchestrator(provider).apply(
-            project, parsed, store=self.store, request=request, approved=approved or [])
+            project, parsed, store=self.store, request=request,
+            approved=approved or [], base_revision=base_revision)
 
 
 __all__ = ["ProcessForgeService", "ServiceError"]

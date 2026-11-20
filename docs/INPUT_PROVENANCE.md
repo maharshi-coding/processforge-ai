@@ -15,17 +15,21 @@ can be persisted ([`agent/provenance.py`](../src/processforge/agent/provenance.p
 | Source | Meaning | On apply |
 |---|---|---|
 | `user_provided` | value matches a quantity in the user's request | kept |
-| `derived_verified` | an outlet value whose conservation balance **closes** | kept |
-| `derived_unverified` | an outlet value whose balance does **not** close | kept, but the validation engine flags it |
+| `derived_verified` | an outlet value whose conservation balance **closes** *and whose inputs are themselves authorized* | kept |
+| `derived_unverified` | a balance that does **not** close, **cannot be evaluated**, or **rests on fabricated inputs** | **stripped** unless the engineer acknowledges it |
 | `assumption` | a value the user explicitly approved | kept |
 | `unknown` | a missing / absent value | n/a (nothing to write) |
 | `unsupported_ai` | present, with **no legitimate source** | **stripped** unless the user approves it |
 
 - **Classification is deterministic.** User values are matched against the dimensioned
-  quantities parsed from the request (units converted via pint). Outlet flow/temperature
-  are "derived" only when the mass/energy balance around their node actually closes —
-  otherwise they are `derived_unverified`, not silently accepted. Everything else that
-  wasn't in the request is `unsupported_ai`.
+  quantities parsed from the request (units converted via pint). An outlet
+  flow/temperature is `derived_verified` only when the mass/energy balance around its
+  node closes **and** every value feeding that balance is itself authorized
+  (user-provided, approved, or an already-verified derivation). A balance that closes
+  over fabricated inputs is only mathematically consistent, so it stays
+  `derived_unverified`. Everything else that wasn't in the request is `unsupported_ai`.
+  See [`PROVENANCE_ADVERSARIAL.md`](PROVENANCE_ADVERSARIAL.md) for the adversarial tests
+  that pin this distinction down.
 - **The deterministic engines stay authoritative.** "Verified" means a real
   `mass_balance_around` / `energy_balance_around` closed; the LLM's prose is never the
   authority.
