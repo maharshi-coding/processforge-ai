@@ -1,0 +1,395 @@
+{
+  "test": "test1_adiabatic_mix",
+  "timestamp": "2026-11-20T02:21:06.660673+00:00",
+  "model": "qwen3.5:4b",
+  "strict_offline": true,
+  "wall_time_s": 101.18,
+  "raw_model_writes": [
+    {
+      "tool": "add_equipment",
+      "arguments": {
+        "kind": "mixer",
+        "id": "M1",
+        "name": "Mixer 1"
+      },
+      "ok": true,
+      "error": null
+    },
+    {
+      "tool": "add_stream",
+      "arguments": {
+        "id": "F1",
+        "name": "Feed 1",
+        "source": null,
+        "target": "M1",
+        "mass_flow": {
+          "unit": "kg/s",
+          "value": 2
+        },
+        "temperature": {
+          "unit": "degC",
+          "value": 20
+        },
+        "cp": {
+          "unit": "kJ/(kg*K)",
+          "value": 4.18
+        },
+        "composition": {
+          "water": 1
+        },
+        "pressure": {
+          "unit": "Pa",
+          "value": 101325
+        }
+      },
+      "ok": true,
+      "error": null
+    },
+    {
+      "tool": "add_stream",
+      "arguments": {
+        "id": "F2",
+        "name": "Feed 2",
+        "source": null,
+        "target": "M1",
+        "mass_flow": {
+          "unit": "kg/s",
+          "value": 1
+        },
+        "temperature": {
+          "unit": "degC",
+          "value": 80
+        },
+        "cp": {
+          "unit": "kJ/(kg*K)",
+          "value": 4.18
+        },
+        "composition": {
+          "water": 1
+        },
+        "pressure": {
+          "unit": "Pa",
+          "value": 101325
+        }
+      },
+      "ok": true,
+      "error": null
+    },
+    {
+      "tool": "add_stream",
+      "arguments": {
+        "id": "P1",
+        "name": "Product 1",
+        "source": "M1",
+        "target": null,
+        "mass_flow": {
+          "unit": "kg/s",
+          "value": 3
+        },
+        "temperature": {
+          "unit": "degC",
+          "value": 40
+        },
+        "cp": {
+          "unit": "kJ/(kg*K)",
+          "value": 4.18
+        },
+        "composition": {
+          "water": 1
+        },
+        "pressure": {
+          "unit": "Pa",
+          "value": 101325
+        }
+      },
+      "ok": true,
+      "error": null
+    }
+  ],
+  "provenance": [
+    {
+      "entity": "F1",
+      "entity_kind": "stream",
+      "property": "mass_flow",
+      "value": "2 kg/s",
+      "provenance": "user_provided",
+      "justification": "matches a value in the request"
+    },
+    {
+      "entity": "F1",
+      "entity_kind": "stream",
+      "property": "temperature",
+      "value": "20 degC",
+      "provenance": "user_provided",
+      "justification": "matches a value in the request"
+    },
+    {
+      "entity": "F1",
+      "entity_kind": "stream",
+      "property": "pressure",
+      "value": "101325 Pa",
+      "provenance": "unsupported_ai",
+      "justification": "pressure not in the request and not a verified derivation"
+    },
+    {
+      "entity": "F1",
+      "entity_kind": "stream",
+      "property": "cp",
+      "value": "4.18 kJ/(kg*K)",
+      "provenance": "user_provided",
+      "justification": "matches a value in the request"
+    },
+    {
+      "entity": "F1",
+      "entity_kind": "stream",
+      "property": "composition",
+      "value": "water=1",
+      "provenance": "unsupported_ai",
+      "justification": "component(s) ['water'] not named in the request"
+    },
+    {
+      "entity": "F2",
+      "entity_kind": "stream",
+      "property": "mass_flow",
+      "value": "1 kg/s",
+      "provenance": "user_provided",
+      "justification": "matches a value in the request"
+    },
+    {
+      "entity": "F2",
+      "entity_kind": "stream",
+      "property": "temperature",
+      "value": "80 degC",
+      "provenance": "user_provided",
+      "justification": "matches a value in the request"
+    },
+    {
+      "entity": "F2",
+      "entity_kind": "stream",
+      "property": "pressure",
+      "value": "101325 Pa",
+      "provenance": "unsupported_ai",
+      "justification": "pressure not in the request and not a verified derivation"
+    },
+    {
+      "entity": "F2",
+      "entity_kind": "stream",
+      "property": "cp",
+      "value": "4.18 kJ/(kg*K)",
+      "provenance": "user_provided",
+      "justification": "matches a value in the request"
+    },
+    {
+      "entity": "F2",
+      "entity_kind": "stream",
+      "property": "composition",
+      "value": "water=1",
+      "provenance": "unsupported_ai",
+      "justification": "component(s) ['water'] not named in the request"
+    },
+    {
+      "entity": "P1",
+      "entity_kind": "stream",
+      "property": "mass_flow",
+      "value": "3 kg/s",
+      "provenance": "derived_verified",
+      "justification": "outlet mass_flow; conservation balance around M1 closes (residual 0)"
+    },
+    {
+      "entity": "P1",
+      "entity_kind": "stream",
+      "property": "temperature",
+      "value": "40 degC",
+      "provenance": "derived_verified",
+      "justification": "outlet temperature; conservation balance around M1 closes (residual 0)"
+    },
+    {
+      "entity": "P1",
+      "entity_kind": "stream",
+      "property": "pressure",
+      "value": "101325 Pa",
+      "provenance": "unsupported_ai",
+      "justification": "pressure not in the request and not a verified derivation"
+    },
+    {
+      "entity": "P1",
+      "entity_kind": "stream",
+      "property": "cp",
+      "value": "4.18 kJ/(kg*K)",
+      "provenance": "user_provided",
+      "justification": "matches a value in the request"
+    },
+    {
+      "entity": "P1",
+      "entity_kind": "stream",
+      "property": "composition",
+      "value": "water=1",
+      "provenance": "unsupported_ai",
+      "justification": "component(s) ['water'] not named in the request"
+    }
+  ],
+  "invented_flagged": [
+    {
+      "entity": "F1",
+      "entity_kind": "stream",
+      "property": "pressure",
+      "value": "101325 Pa",
+      "provenance": "unsupported_ai",
+      "justification": "pressure not in the request and not a verified derivation"
+    },
+    {
+      "entity": "F1",
+      "entity_kind": "stream",
+      "property": "composition",
+      "value": "water=1",
+      "provenance": "unsupported_ai",
+      "justification": "component(s) ['water'] not named in the request"
+    },
+    {
+      "entity": "F2",
+      "entity_kind": "stream",
+      "property": "pressure",
+      "value": "101325 Pa",
+      "provenance": "unsupported_ai",
+      "justification": "pressure not in the request and not a verified derivation"
+    },
+    {
+      "entity": "F2",
+      "entity_kind": "stream",
+      "property": "composition",
+      "value": "water=1",
+      "provenance": "unsupported_ai",
+      "justification": "component(s) ['water'] not named in the request"
+    },
+    {
+      "entity": "P1",
+      "entity_kind": "stream",
+      "property": "pressure",
+      "value": "101325 Pa",
+      "provenance": "unsupported_ai",
+      "justification": "pressure not in the request and not a verified derivation"
+    },
+    {
+      "entity": "P1",
+      "entity_kind": "stream",
+      "property": "composition",
+      "value": "water=1",
+      "provenance": "unsupported_ai",
+      "justification": "component(s) ['water'] not named in the request"
+    }
+  ],
+  "stripped_on_apply": [
+    {
+      "entity": "F1",
+      "property": "pressure",
+      "value": "101325 Pa"
+    },
+    {
+      "entity": "F1",
+      "property": "composition",
+      "value": "water=1"
+    },
+    {
+      "entity": "F2",
+      "property": "pressure",
+      "value": "101325 Pa"
+    },
+    {
+      "entity": "F2",
+      "property": "composition",
+      "value": "water=1"
+    },
+    {
+      "entity": "P1",
+      "property": "pressure",
+      "value": "101325 Pa"
+    },
+    {
+      "entity": "P1",
+      "property": "composition",
+      "value": "water=1"
+    }
+  ],
+  "accepted_streams": [
+    {
+      "id": "F1",
+      "source": null,
+      "target": "M1",
+      "mass_flow": {
+        "value": 2.0,
+        "unit": "kg/s"
+      },
+      "temperature": {
+        "value": 20.0,
+        "unit": "degC"
+      },
+      "pressure": null,
+      "cp": {
+        "value": 4.18,
+        "unit": "kJ/(kg*K)"
+      },
+      "composition": {}
+    },
+    {
+      "id": "F2",
+      "source": null,
+      "target": "M1",
+      "mass_flow": {
+        "value": 1.0,
+        "unit": "kg/s"
+      },
+      "temperature": {
+        "value": 80.0,
+        "unit": "degC"
+      },
+      "pressure": null,
+      "cp": {
+        "value": 4.18,
+        "unit": "kJ/(kg*K)"
+      },
+      "composition": {}
+    },
+    {
+      "id": "P1",
+      "source": "M1",
+      "target": null,
+      "mass_flow": {
+        "value": 3.0,
+        "unit": "kg/s"
+      },
+      "temperature": {
+        "value": 40.0,
+        "unit": "degC"
+      },
+      "pressure": null,
+      "cp": {
+        "value": 4.18,
+        "unit": "kJ/(kg*K)"
+      },
+      "composition": {}
+    }
+  ],
+  "accepted_validation": {
+    "counts": {
+      "error": 0,
+      "warning": 0,
+      "info": 1
+    },
+    "ok": true,
+    "findings": [
+      {
+        "rule": "no_requirements",
+        "severity": "info",
+        "title": "No design requirements recorded",
+        "explanation": "The project has no stated design requirements to trace against.",
+        "entity": "proj-f6b402c4",
+        "entity_kind": "project",
+        "values": {},
+        "expected": "design intent captured as requirements",
+        "reference": "engineering provenance",
+        "suggestion": "Record the design basis/requirements for traceability."
+      }
+    ]
+  },
+  "final_text": "The adiabatic mixing process is set up with Mixer M1 receiving two inlet streams (F1 at 20\u00b0C and F2 at 80\u00b0C) and producing outlet stream P1. The mass balance confirms conservation of mass (3 kg/s in, 3 kg/s out), and the energy balance yields an outlet temperature of 40\u00b0C from the weighted average of the two inlet temperatures. Validation passed with no errors or warnings."
+}

@@ -327,31 +327,77 @@ views.assistant = async () => {
   c.append(box);
   box.querySelector("#ai-plan").onclick = async () => {
     const req = box.querySelector("#ai-req").value.trim(); if (!req) return;
+    state.planRequest = req;
     const out = box.querySelector("#ai-out"); out.innerHTML = `<div class="note">Planning…</div>`;
     try { state.plan = await api(`/api/projects/${state.projectId}/agent/plan`, { method: "POST", body: { request: req } });
       renderPlan(out, state.plan); } catch (e) { out.innerHTML = `<div class="finding error"><div class="expl">${esc(e.message)}</div></div>`; }
   };
 };
 
+const PROV_META = {
+  user_provided:     ["user-provided", "#16a34a"],
+  derived_verified:  ["derived ✓",     "#2563eb"],
+  derived_unverified:["derived ⚠",     "#d97706"],
+  assumption:        ["assumption",     "#7c3aed"],
+  unknown:           ["missing",        "#6b7280"],
+  unsupported_ai:    ["AI-invented",    "#dc2626"],
+};
+function provBadge(p) {
+  const [label, color] = PROV_META[p] || [p, "#6b7280"];
+  return `<span class="prov-badge" style="background:${color}">${esc(label)}</span>`;
+}
+
 function renderPlan(out, plan) {
-  out.innerHTML = `<div class="note">${esc(plan.final_text)}</div>
+  out.innerHTML = `<div class="note">${esc(plan.final_text || "(model gave no summary)")}</div>
     <h2>Proposed changes (${plan.proposals.length}) — review before applying</h2>`;
   for (const p of plan.proposals) out.append(el(`<div class="proposal">${esc(p.tool)} ${esc(JSON.stringify(p.arguments))}</div>`));
+
+  const prov = plan.provenance || [];
+  const flagged = prov.filter(i => i.provenance === "unsupported_ai");
+  if (prov.length) {
+    const pw = el(`<div style="margin-top:14px"><h2>Parameter sources</h2>
+      <p class="sub">Every material value is traced to its source. <b>AI-invented</b> values (no legitimate source) are removed on apply unless you approve them; verified derivations are kept.</p>
+      <div class="list" id="prov-list"></div></div>`);
+    const pl = pw.querySelector("#prov-list");
+    for (const i of prov) {
+      const canApprove = i.provenance === "unsupported_ai";
+      pl.append(el(`<div class="prov-item">
+        <div><span class="mono">${esc(i.entity)}.${esc(i.property)}</span> = <b>${esc(i.value)}</b> ${provBadge(i.provenance)}</div>
+        <div class="sub">${esc(i.justification)}</div>
+        ${canApprove ? `<label class="prov-approve"><input type="checkbox" class="prov-chk" data-entity="${esc(i.entity)}" data-prop="${esc(i.property)}"/> approve as assumption (keep this value)</label>` : ""}
+      </div>`));
+    }
+    out.append(pw);
+  }
+
   const pv = plan.preview_validation;
   out.append(el(`<div class="btn-row" style="margin-top:10px">
     <span class="badge ${pv.counts.error?'error':'ok'}">${pv.counts.error} error</span>
     <span class="badge warning">${pv.counts.warning} warning</span>
     <span class="badge info">${pv.counts.info} info</span>
-    <span class="chip">preview after apply</span></div>`));
+    ${flagged.length?`<span class="badge error">${flagged.length} AI-invented</span>`:""}
+    <span class="chip">preview before the provenance gate</span></div>`));
   if (!plan.proposals.length) { out.append(el(`<div class="note">Nothing to apply.</div>`)); return; }
-  const controls = el(`<div class="btn-row" style="margin-top:12px"><button class="btn" id="ai-apply">Approve & apply ${plan.proposals.length} change(s)</button>
+
+  const controls = el(`<div class="btn-row" style="margin-top:12px"><button class="btn" id="ai-apply">Approve & apply</button>
     <button class="btn secondary" id="ai-discard">Discard</button></div>`);
   out.append(controls);
+  const applyOut = el(`<div id="apply-out" style="margin-top:10px"></div>`); out.append(applyOut);
   controls.querySelector("#ai-discard").onclick = () => { state.plan = null; out.innerHTML = `<div class="note">Discarded. Nothing was written.</div>`; };
   controls.querySelector("#ai-apply").onclick = async () => {
-    try { const r = await api(`/api/projects/${state.projectId}/agent/apply`, { method: "POST", body: { proposals: plan.proposals } });
-      toast(`Applied — project now rev ${r.revision}`); state.plan = null; await openProject(state.projectId); go("workspace"); }
-    catch (e) { toast(e.message); }
+    const approved = Array.from(out.querySelectorAll(".prov-chk:checked")).map(c => [c.dataset.entity, c.dataset.prop]);
+    try {
+      const r = await api(`/api/projects/${state.projectId}/agent/apply`, { method: "POST",
+        body: { proposals: plan.proposals, request: state.planRequest || "", approved } });
+      const stripped = r.stripped || [];
+      let html = `<div class="finding ${r.counts.error?'error':'info'}"><div class="title">Applied — project now rev ${r.revision}</div>`;
+      if (stripped.length) html += `<div class="expl">Provenance gate removed ${stripped.length} AI-invented value(s): ${stripped.map(s=>esc(s.entity+"."+s.property)+" ("+esc(s.value)+")").join(", ")}.</div>`;
+      else html += `<div class="expl">No AI-invented values to remove.</div>`;
+      html += `<div class="sugg">Final validation: ${r.counts.error} error, ${r.counts.warning} warning, ${r.counts.info} info</div></div>`;
+      applyOut.innerHTML = html;
+      toast(stripped.length ? `Applied; ${stripped.length} invented value(s) removed` : `Applied — rev ${r.revision}`);
+      state.plan = null; await openProject(state.projectId);
+    } catch (e) { toast(e.message); }
   };
 }
 

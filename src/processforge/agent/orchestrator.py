@@ -20,6 +20,7 @@ from ..ai.provider import ChatMessage, ModelProvider, ToolCall
 from ..domain.models import Project
 from ..persistence.store import ProjectStore
 from ..validation.engine import validate_project
+from .provenance import analyze_provenance, strip_unsupported
 from .tools import EngineeringTools
 
 SYSTEM_PROMPT = (
@@ -79,6 +80,8 @@ class AgentResult:
     preview_project: Project
     preview_validation: dict
     trace: list[dict]
+    # Source classification for every material parameter the proposals would write.
+    provenance: list[dict] = field(default_factory=list)
 
 
 class Orchestrator:
@@ -143,6 +146,7 @@ class Orchestrator:
                 messages.append(ChatMessage("tool", json.dumps(payload)[:2000], name=call.name))
 
         preview_validation = validate_project(preview)
+        provenance = analyze_provenance(preview, request)
         return AgentResult(
             provider=self.provider.name,
             model=model,
@@ -158,6 +162,7 @@ class Orchestrator:
                 "findings": [f.model_dump() for f in preview_validation.findings],
             },
             trace=trace,
+            provenance=provenance.to_list(),
         )
 
     def apply(
@@ -165,20 +170,40 @@ class Orchestrator:
         project: Project,
         proposals: list[Proposal],
         store: Optional[ProjectStore] = None,
+        *,
+        request: str = "",
+        approved: Optional[list] = None,
     ) -> dict:
-        """Replay approved write proposals on the real project, then validate/persist."""
+        """Replay approved write proposals, strip unsupported (AI-invented) values that
+        the user did not approve, then validate/persist.
+
+        ``request`` is the user's original instruction (used to classify provenance).
+        ``approved`` lists ``(entity, property)`` pairs the user explicitly accepted as
+        assumptions, which are kept. Flagged values not in ``approved`` are removed so
+        they never enter the persisted engineering model.
+        """
+        approved = approved or []
         tools = EngineeringTools(project)
         applied = []
         for p in proposals:
             result = tools.execute(ToolCall(p.tool, p.arguments))
             applied.append({"tool": p.tool, "arguments": p.arguments,
                             "ok": result.ok, "data": result.data, "error": result.error})
+
+        # Provenance gate: classify, then drop flagged values the user did not approve.
+        prov = analyze_provenance(project, request, approved=approved)
+        stripped = strip_unsupported(project, prov, approved=approved)
+        if stripped:
+            project.touch()
+
         report = validate_project(project)
         if store is not None:
             store.save(project)
             store.record_validation(report)
         return {
             "applied": applied,
+            "provenance": prov.to_list(),
+            "stripped": stripped,
             "ok": report.ok(),
             "counts": report.counts(),
             "findings": [f.model_dump() for f in report.findings],

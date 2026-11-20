@@ -31,6 +31,8 @@ class AgentPlanReq(BaseModel):
 
 class AgentApplyReq(BaseModel):
     proposals: list[dict]
+    request: str = ""
+    approved: list = []  # [[entity, property], ...] the user accepts as assumptions
 
 
 class ImportProjectReq(BaseModel):
@@ -48,6 +50,7 @@ def _serialize_agent(result: AgentResult) -> dict:
         "proposals": [asdict(p) for p in result.proposals],
         "preview_project": result.preview_project.model_dump(mode="json"),
         "preview_validation": result.preview_validation,
+        "provenance": result.provenance,
         "trace": result.trace,
     }
 
@@ -167,7 +170,8 @@ def create_app(service: Optional[ProcessForgeService] = None) -> FastAPI:
 
     @app.post("/api/projects/{project_id}/agent/apply")
     def agent_apply(project_id: str, req: AgentApplyReq) -> dict:
-        return _guard(lambda: service.agent_apply(project_id, req.proposals))
+        return _guard(lambda: service.agent_apply(
+            project_id, req.proposals, request=req.request, approved=req.approved))
 
     # Static UI (served last so /api/* routes win).
     web = _web_dir()
