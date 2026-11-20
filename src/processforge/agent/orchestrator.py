@@ -163,6 +163,9 @@ class Orchestrator:
             preview_validation={
                 "counts": preview_validation.counts(),
                 "ok": preview_validation.ok(),
+                "completeness": preview_validation.completeness.value,
+                "completeness_reason": preview_validation.completeness_reason,
+                "checks": [c.model_dump() for c in preview_validation.checks],
                 "findings": [f.model_dump() for f in preview_validation.findings],
             },
             trace=trace,
@@ -237,6 +240,8 @@ class Orchestrator:
             "stripped": stripped,
             "ok": report.ok(),
             "counts": report.counts(),
+            "completeness": report.completeness.value,
+            "completeness_reason": report.completeness_reason,
             "findings": [f.model_dump() for f in report.findings],
             "revision": project.revision,
         }

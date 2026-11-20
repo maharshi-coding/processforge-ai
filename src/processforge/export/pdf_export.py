@@ -150,8 +150,27 @@ def summary_pdf_bytes(project: Project, bundle: Optional[ReportBundle] = None) -
     if not any_balance:
         story.append(Paragraph("No balances could be computed (insufficient connected data).", body))
 
-    # --- validation -------------------------------------------------------
-    counts = bundle.validation.counts()
+    # --- validation completeness -----------------------------------------
+    v = bundle.validation
+    comp = v.completeness.value.upper()
+    comp_color = {"VALIDATED": "#15803d", "INCOMPLETE": "#b45309",
+                  "FAILED": "#b91c1c"}.get(comp, "#555555")
+    cc = v.check_counts()
+    story.append(Paragraph("Validation completeness", h2))
+    story.append(Paragraph(
+        f'<b><font color="{comp_color}">{comp}</font></b> — {v.completeness_reason}', body))
+    story.append(Paragraph(
+        f"Checks: {cc['passed']} passed, {cc['failed']} failed, "
+        f"{cc['skipped_required']} required skipped, {cc['skipped_optional']} optional skipped. "
+        "INCOMPLETE means a required engineering check could not run — it is not a passing "
+        "result, and it is distinct from a design with no violations.", small))
+    for c in v.required_skipped():
+        miss = ", ".join(c.missing_inputs) or "required inputs"
+        story.append(Paragraph(f"• {c.title}: not evaluated — missing {miss}", body))
+    story.append(Spacer(1, 4))
+
+    # --- validation findings ---------------------------------------------
+    counts = v.counts()
     story.append(Paragraph(
         f"Validation findings — {counts['error']} error(s), {counts['warning']} warning(s), "
         f"{counts['info']} info", h2))

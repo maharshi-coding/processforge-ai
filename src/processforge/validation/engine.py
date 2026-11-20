@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Optional
 
 from ..domain.models import Project
+from .checks import assess_checks
 from .findings import ValidationReport
 from .rules import ALL_RULES, ValidationConfig
 
@@ -14,8 +15,11 @@ def validate_project(
 ) -> ValidationReport:
     """Run every validation rule and return a report sorted by severity.
 
-    The report is tied to ``project.revision`` so downstream code can detect when a
-    report has gone stale after an edit (see ``processforge.persistence``).
+    The report carries both the findings (what is wrong) and a per-check completeness
+    record (which checks actually executed), so a caller can tell a verified project
+    from one whose required checks could not run. It is tied to ``project.revision`` so
+    downstream code can detect when a report has gone stale after an edit (see
+    ``processforge.persistence``).
     """
     config = config or ValidationConfig()
     findings = []
@@ -26,6 +30,7 @@ def validate_project(
         project_id=project.id,
         project_revision=project.revision,
         findings=findings,
+        checks=assess_checks(project, config),
     )
 
 

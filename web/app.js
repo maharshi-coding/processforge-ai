@@ -277,6 +277,8 @@ views.validation = async () => {
   const out = bar.querySelector("#v-out");
   if (state.validationStatus && state.validationStatus.stale)
     out.append(el(`<div class="note">⚠ Last validation is stale: the project changed since (rev ${state.validationStatus.last_revision} → ${state.validationStatus.current_revision}). Re-run.</div>`));
+  else if (state.validationStatus && state.validationStatus.validated && state.validationStatus.completeness)
+    out.append(el(`<div class="note">Last validation: <b>${esc(String(state.validationStatus.completeness).toUpperCase())}</b> at rev ${state.validationStatus.last_revision}. Re-run to refresh.</div>`));
   bar.querySelector("#v-run").onclick = async () => {
     try {
       const r = await api(`/api/projects/${state.projectId}/validate`, { method: "POST" });
@@ -296,13 +298,49 @@ views.validation = async () => {
   };
 };
 
+const COMPLETENESS = {
+  validated:  ["VALIDATED",  "info",    "ok"],
+  incomplete: ["INCOMPLETE", "warning", "warning"],
+  failed:     ["FAILED",     "error",   "error"],
+};
 function renderFindings(out, report) {
   const counts = report.findings.reduce((a, f) => (a[f.severity] = (a[f.severity]||0)+1, a), {});
-  out.innerHTML = `<div class="btn-row" style="margin:12px 0">
-    <span class="badge ${report.findings.some(f=>f.severity==='error')?'error':'ok'}">${counts.error||0} error</span>
-    <span class="badge warning">${counts.warning||0} warning</span>
-    <span class="badge info">${counts.info||0} info</span></div>`;
-  if (!report.findings.length) { out.append(el(`<div class="finding info"><div class="title">All clear</div><div class="expl">No findings for supported checks. (This does not certify the design.)</div></div>`)); return; }
+  const comp = report.completeness || (counts.error ? "failed" : "validated");
+  const [label, findingCls, badgeCls] = COMPLETENESS[comp] || ["—", "info", "info"];
+  out.innerHTML = `<div class="finding ${findingCls}" style="border-left-width:4px">
+      <div class="title">Completeness: <b>${label}</b></div>
+      <div class="expl">${esc(report.completeness_reason || "")}</div></div>
+    <div class="btn-row" style="margin:12px 0">
+      <span class="badge ${badgeCls}">${label}</span>
+      <span class="badge ${counts.error?'error':'ok'}">${counts.error||0} error</span>
+      <span class="badge warning">${counts.warning||0} warning</span>
+      <span class="badge info">${counts.info||0} info</span></div>`;
+
+  const checks = report.checks || [];
+  const reqSkipped = checks.filter(c => c.required && c.status === "skipped");
+  if (reqSkipped.length) {
+    const box = el(`<div style="margin-bottom:10px"><h2>Required checks that could not run</h2><div class="list"></div></div>`);
+    const list = box.querySelector(".list");
+    for (const c of reqSkipped)
+      list.append(el(`<div class="finding warning">
+        <div class="title">${esc(c.title)} — not evaluated</div>
+        <div class="expl">${esc(c.detail)}</div>
+        <div class="sugg">missing: <b>${esc((c.missing_inputs||[]).join(", ") || "required inputs")}</b></div></div>`));
+    out.append(box);
+  }
+  if (checks.length) {
+    const cc = {passed:0, failed:0, skReq:0, skOpt:0};
+    for (const c of checks) { c.status==="passed"?cc.passed++ : c.status==="failed"?cc.failed++ : c.required?cc.skReq++ : cc.skOpt++; }
+    out.append(el(`<div class="note">Engineering checks: ${cc.passed} passed · ${cc.failed} failed · ${cc.skReq} required skipped · ${cc.skOpt} optional skipped</div>`));
+  }
+
+  if (!report.findings.length) {
+    out.append(el(`<div class="finding info"><div class="title">${comp==="validated"?"No findings":"No rule violations"}</div>
+      <div class="expl">${comp==="validated"
+        ? "All required checks passed. (This does not certify the design.)"
+        : "No rule violations — but see completeness above: not every required check ran, so this is not a validated design."}</div></div>`));
+    return;
+  }
   for (const f of report.findings) {
     out.append(el(`<div class="finding ${esc(f.severity)}">
       <div class="title">${esc(f.title)} <span class="mono" style="color:var(--muted)">${esc(f.entity||"")}</span></div>
@@ -400,6 +438,7 @@ function renderPlan(out, plan) {
       let html = `<div class="finding ${r.counts.error?'error':'info'}"><div class="title">Applied — project now rev ${r.revision}</div>`;
       if (stripped.length) html += `<div class="expl">Provenance gate removed ${stripped.length} non-evidence-backed value(s): ${stripped.map(s=>esc(s.entity+"."+s.property)+" ("+esc(s.value)+")").join(", ")}.</div>`;
       else html += `<div class="expl">No non-evidence-backed values to remove.</div>`;
+      html += `<div class="sugg">Completeness: <b>${esc(String(r.completeness||"").toUpperCase())}</b> — ${esc(r.completeness_reason||"")}</div>`;
       html += `<div class="sugg">Final validation: ${r.counts.error} error, ${r.counts.warning} warning, ${r.counts.info} info</div></div>`;
       applyOut.innerHTML = html;
       toast(stripped.length ? `Applied; ${stripped.length} value(s) removed` : `Applied — rev ${r.revision}`);

@@ -47,8 +47,13 @@ class ProjectStore:
             conn.execute(
                 "CREATE TABLE IF NOT EXISTS validations ("
                 " project_id TEXT PRIMARY KEY, revision INTEGER, ok INTEGER,"
-                " errors INTEGER, warnings INTEGER, generated_at TEXT)"
+                " errors INTEGER, warnings INTEGER, generated_at TEXT,"
+                " completeness TEXT)"
             )
+            # Older index predating the completeness column: add it idempotently.
+            cols = {r[1] for r in conn.execute("PRAGMA table_info(validations)")}
+            if "completeness" not in cols:
+                conn.execute("ALTER TABLE validations ADD COLUMN completeness TEXT")
 
     # -- paths -------------------------------------------------------------
     def _dir(self, project_id: str) -> Path:
@@ -125,10 +130,12 @@ class ProjectStore:
     def record_validation(self, report: ValidationReport) -> None:
         with self._connect() as conn:
             conn.execute(
-                "INSERT INTO validations (project_id, revision, ok, errors, warnings, generated_at) "
-                "VALUES (?,?,?,?,?,?) ON CONFLICT(project_id) DO UPDATE SET "
+                "INSERT INTO validations "
+                "(project_id, revision, ok, errors, warnings, generated_at, completeness) "
+                "VALUES (?,?,?,?,?,?,?) ON CONFLICT(project_id) DO UPDATE SET "
                 "revision=excluded.revision, ok=excluded.ok, errors=excluded.errors, "
-                "warnings=excluded.warnings, generated_at=excluded.generated_at",
+                "warnings=excluded.warnings, generated_at=excluded.generated_at, "
+                "completeness=excluded.completeness",
                 (
                     report.project_id,
                     report.project_revision,
@@ -136,6 +143,7 @@ class ProjectStore:
                     len(report.errors()),
                     len(report.warnings()),
                     report.generated_at.isoformat(),
+                    report.completeness.value,
                 ),
             )
 
@@ -160,6 +168,7 @@ class ProjectStore:
             "ok": bool(row["ok"]),
             "errors": row["errors"],
             "warnings": row["warnings"],
+            "completeness": row["completeness"],
         }
 
 
