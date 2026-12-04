@@ -116,10 +116,16 @@ local runtime and pull a small tool-capable model, e.g.:
 
 ```bash
 # install Ollama from https://ollama.com, then:
-ollama pull qwen3.5:4b
+ollama pull qwen3.5:4b-q4_K_M
 ```
 
-`qwen3.5:4b` (a reasoning model) is the default. In a controlled evaluation it
+`qwen3.5:4b-q4_K_M` is the default. On a Windows / NVIDIA RTX 3060 (6 GB) it drove the
+agent through all three mixer tasks with zero tool errors and used the deterministic
+`solve_energy_balance` tool, fully GPU-resident — markedly more reliable than
+`nemotron-3-nano:4b` on the same machine. See
+[`docs/evaluations/qwen3.5-4b-cuda/MODEL_COMPARISON.md`](docs/evaluations/qwen3.5-4b-cuda/MODEL_COMPARISON.md)
+and [`docs/evaluations/nemotron-3-nano-4b/MODEL_COMPARISON.md`](docs/evaluations/nemotron-3-nano-4b/MODEL_COMPARISON.md).
+The earlier macOS/MLX `qwen3.5:4b` run (a reasoning model) is kept for reference: it
 independently solved the outlet mass flow and temperature of two mixing problems
 within its own tool-call trace — better engineering reasoning than the earlier
 `qwen2.5:3b` — but it is slower (~100 s/task) and memory-heavy on an 8 GB Mac, and the

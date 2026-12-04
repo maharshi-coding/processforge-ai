@@ -45,7 +45,7 @@ def _normalize_ws(value):
 class OllamaProvider(ModelProvider):
     name = "ollama"
 
-    def __init__(self, host: str = "http://127.0.0.1:11434", model: str = "qwen3.5:4b",
+    def __init__(self, host: str = "http://127.0.0.1:11434", model: str = "qwen3.5:4b-q4_K_M",
                  timeout: float = 240.0, num_ctx: Optional[int] = None,
                  think: Optional[bool] = False) -> None:
         self.host = host.rstrip("/")

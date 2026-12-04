@@ -28,7 +28,12 @@ class Settings:
     strict_offline: bool = field(default_factory=lambda: _env_bool("PROCESSFORGE_STRICT_OFFLINE", False))
     allow_cloud: bool = field(default_factory=lambda: _env_bool("PROCESSFORGE_ALLOW_CLOUD", False))
     ollama_host: str = field(default_factory=lambda: os.environ.get("OLLAMA_HOST", "http://127.0.0.1:11434"))
-    model: str = field(default_factory=lambda: os.environ.get("PROCESSFORGE_MODEL", "qwen3.5:4b"))
+    # Default model. qwen3.5:4b-q4_K_M was the most reliable agentic tool-caller in the
+    # Windows/RTX 3060 evaluation (docs/evaluations/qwen3.5-4b-cuda): it drove the agent
+    # with zero tool errors and used the deterministic solver, where nemotron-3-nano:4b
+    # did not. Override with PROCESSFORGE_MODEL to evaluate another model (e.g. Nemotron).
+    # OllamaProvider resolves a sibling tag of the same base if this exact tag is absent.
+    model: str = field(default_factory=lambda: os.environ.get("PROCESSFORGE_MODEL", "qwen3.5:4b-q4_K_M"))
     # Local context window. Modest by default so a 4B model fits an 8 GB Mac without
     # a large KV-cache; override with PROCESSFORGE_NUM_CTX.
     num_ctx: int = field(default_factory=lambda: int(os.environ.get("PROCESSFORGE_NUM_CTX", "8192")))
