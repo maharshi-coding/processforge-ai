@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 from typing import Optional
 
 from ..ai.provider import ChatMessage, ModelProvider, ToolCall
-from ..domain.models import Project
+from ..domain.models import EquipmentKind, Project
 from ..persistence.store import ProjectStore
 from ..validation.engine import validate_project
 from .provenance import Provenance, analyze_provenance, strip_unsupported
@@ -213,19 +213,35 @@ class Orchestrator:
     _RECONCILABLE_PROV = frozenset(
         {Provenance.UNKNOWN, Provenance.UNSUPPORTED_AI, Provenance.DERIVED_UNVERIFIED}
     )
+    # Equipment kinds whose single-outlet sensible-heat energy balance the deterministic
+    # engine actually models, so the reconciliation pass may auto-solve them. Kinds that
+    # involve reaction or phase behaviour (reactor, separator) or multiple outlets
+    # (splitter, separator) are deliberately excluded: the pass reports them as
+    # ``"unsupported"`` rather than manufacture a physically meaningless outlet. This is
+    # a safety guard on an existing capability, not a new engineering model.
+    _SOLVABLE_KINDS = frozenset(
+        {EquipmentKind.MIXER, EquipmentKind.TANK, EquipmentKind.HEAT_EXCHANGER,
+         EquipmentKind.PUMP, EquipmentKind.VALVE, EquipmentKind.COMPRESSOR}
+    )
 
     def _reconcile_outlets(
         self, preview: Project, request: str, proposals: list[Proposal]
     ) -> list[dict]:
         """Deterministically fix solvable outlets the model left unknown or set wrong.
 
-        For each node with exactly one outlet, if the outlet's mass flow / temperature is
-        unknown or failed verification (and is not a value the user/engineer provided),
-        invoke the deterministic ``solve_energy_balance`` tool to produce the authoritative
-        value. The model's original value is preserved in the returned record and in the
-        raw trace; a ``solve_energy_balance`` proposal is injected so the apply step
-        persists the deterministic value, not the model's. Nodes no deterministic tool can
-        solve are reported as ``"unsupported"`` rather than left silently wrong.
+        For a node the deterministic sensible-heat solver can handle — a single outlet on
+        an equipment kind whose energy balance the engine actually models
+        (:data:`_SOLVABLE_KINDS`) — reconcile an outlet mass flow / temperature that is
+        unknown or failed verification (and that the user/engineer did not provide) by
+        invoking ``solve_energy_balance`` for the authoritative value, and inject a
+        ``solve_energy_balance`` proposal so apply persists it. The model's original
+        value and the raw trace are untouched.
+
+        Nodes the solver cannot handle — multiple outlets, or kinds involving reaction or
+        phase behaviour the sensible-heat engine does not model (reactor, separator,
+        splitter) — are reported ``"unsupported"`` rather than auto-solved, so the pass
+        never manufactures a physically meaningless outlet for an unsupported
+        configuration.
 
         This is a single, bounded, deterministic pass — no extra model inference — so it
         cannot loop or run away.
@@ -238,10 +254,37 @@ class Orchestrator:
         tools = EngineeringTools(preview)
         records: list[dict] = []
 
+        def _unresolved(outlets) -> list[str]:
+            # Outlet mass flow / temperature a reviewer would expect resolved: unknown or
+            # unverified, and not pinned by the user/engineer.
+            return [f"{o.id}.{p}" for o in outlets for p in ("mass_flow", "temperature")
+                    if status.get((o.id, p)) in self._RECONCILABLE_PROV]
+
         for eq in list(preview.equipment):
             outlets = preview.outlets(eq.id)
-            if len(outlets) != 1:
+            if not outlets:
                 continue
+
+            # Guard: only auto-solve configurations the sensible-heat single-outlet
+            # solver is a valid model for. Everything else is reported, never guessed.
+            if eq.kind not in self._SOLVABLE_KINDS or len(outlets) != 1:
+                unresolved = _unresolved(outlets)
+                if unresolved:
+                    if len(outlets) != 1:
+                        reason = (f"node has {len(outlets)} outlets; the deterministic "
+                                  "solver handles exactly one outlet (single-outlet "
+                                  "sensible-heat energy balance)")
+                    else:
+                        reason = (f"{eq.kind.value} is not covered by the sensible-heat "
+                                  "solver — it involves reaction or phase behaviour the "
+                                  "deterministic engine does not model")
+                    records.append({
+                        "node": eq.id, "kind": eq.kind.value, "status": "unsupported",
+                        "outlets": [o.id for o in outlets],
+                        "reconcilable_properties": unresolved, "reason": reason,
+                    })
+                continue
+
             outlet = outlets[0]
             mass_prov = status.get((outlet.id, "mass_flow"))
             temp_prov = status.get((outlet.id, "temperature"))
@@ -257,8 +300,8 @@ class Orchestrator:
             result = tools.execute(ToolCall("solve_energy_balance", {"equipment_id": eq.id}))
             if not result.ok:
                 records.append({
-                    "node": eq.id, "outlet": outlet.id, "status": "unsupported",
-                    "reconcilable_properties": reconcilable,
+                    "node": eq.id, "kind": eq.kind.value, "outlet": outlet.id,
+                    "status": "unsupported", "reconcilable_properties": reconcilable,
                     "reason": result.error, "model_values": before,
                 })
                 continue
@@ -266,8 +309,8 @@ class Orchestrator:
             updated = preview.stream_by_id(outlet.id)
             after = {"mass_flow": _uv(updated.mass_flow), "temperature": _uv(updated.temperature)}
             records.append({
-                "node": eq.id, "outlet": outlet.id, "status": "corrected",
-                "reconciled_properties": reconcilable,
+                "node": eq.id, "kind": eq.kind.value, "outlet": outlet.id,
+                "status": "corrected", "reconciled_properties": reconcilable,
                 "model_values": before, "solver_values": after,
                 "solver": result.data,
             })
@@ -276,6 +319,25 @@ class Orchestrator:
             if not any(p.tool == "solve_energy_balance"
                        and (p.arguments or {}).get("equipment_id") == eq.id for p in proposals):
                 proposals.append(Proposal("solve_energy_balance", {"equipment_id": eq.id}))
+
+        # Honest audit trail: a solved outlet is only truly "corrected" if it rests on
+        # authorized inputs. If it was solved from a fabricated / unauthorized input the
+        # provenance gate strips it on apply — annotate the record so a reviewer is not
+        # misled into thinking the value will persist. (One extra deterministic pass.)
+        if any(r["status"] == "corrected" for r in records):
+            post = {(i.entity, i.property): i.provenance
+                    for i in analyze_provenance(preview, request).items}
+            for r in records:
+                if r["status"] != "corrected":
+                    continue
+                solved = {p: post.get((r["outlet"], p)) for p in r["reconciled_properties"]}
+                r["solved_provenance"] = {p: (v.value if v else None) for p, v in solved.items()}
+                r["will_persist"] = all(
+                    v == Provenance.DERIVED_VERIFIED for v in solved.values())
+                if not r["will_persist"]:
+                    r["note"] = ("solved value rests on an unauthorized/fabricated input; "
+                                 "the provenance gate strips it on apply unless that input "
+                                 "is approved")
         return records
 
     def apply(
@@ -301,12 +363,23 @@ class Orchestrator:
         replayed or persisted, and the caller is told to re-plan against the current
         project. This stops an approved review from being applied to a different
         project state than the one that was actually inspected.
+
+        Apply is **atomic**: the proposals are first replayed on a disposable copy, and
+        only if *every* one succeeds are they committed to the real project and
+        persisted. A single failing proposal commits nothing — so a partial failure can
+        never leave a partially-applied project that is then presented as fully
+        accepted. The result always carries ``applied_ok`` (did every proposal apply)
+        and ``persisted`` (was it saved) so a caller cannot mistake a partial failure
+        for success.
         """
         approved = approved or []
         if base_revision is not None and project.revision != base_revision:
             return {
                 "applied": [],
+                "applied_ok": False,
+                "persisted": False,
                 "stale": True,
+                "failed": [],
                 "expected_revision": base_revision,
                 "actual_revision": project.revision,
                 "provenance": [],
@@ -321,6 +394,40 @@ class Orchestrator:
                     "Re-run the plan and review the proposals against the current project."
                 ),
             }
+
+        # Phase 1 — replay on a disposable copy. All-or-nothing: a single failing
+        # proposal must not leave the real project partially applied or persisted.
+        trial = project.model_copy(deep=True)
+        trial_tools = EngineeringTools(trial)
+        trial_runs = []
+        for p in proposals:
+            r = trial_tools.execute(ToolCall(p.tool, p.arguments))
+            trial_runs.append({"tool": p.tool, "arguments": p.arguments,
+                               "ok": r.ok, "data": r.data, "error": r.error})
+        failed = [a for a in trial_runs if not a["ok"]]
+        if failed:
+            first = failed[0]
+            return {
+                "applied": trial_runs,
+                "applied_ok": False,
+                "persisted": False,
+                "stale": False,
+                "failed": failed,
+                "provenance": [],
+                "stripped": [],
+                "ok": None,
+                "counts": {},
+                "findings": [],
+                "revision": project.revision,
+                "message": (
+                    f"{len(failed)} of {len(proposals)} approved operation(s) could not be "
+                    "applied; nothing was changed or persisted. Re-plan and review against "
+                    f"the current project. First failure: {first['tool']} — "
+                    f"{first['error'] or 'unknown error'}"
+                ),
+            }
+
+        # Phase 2 — every proposal succeeded on the trial, so commit to the real project.
         tools = EngineeringTools(project)
         applied = []
         for p in proposals:
@@ -340,7 +447,10 @@ class Orchestrator:
             store.record_validation(report)
         return {
             "applied": applied,
+            "applied_ok": True,
+            "persisted": store is not None,
             "stale": False,
+            "failed": [],
             "provenance": prov.to_list(),
             "stripped": stripped,
             "ok": report.ok(),

@@ -385,10 +385,43 @@ function provBadge(p) {
   return `<span class="prov-badge" style="background:${color}">${esc(label)}</span>`;
 }
 
+const uvStr = (uv) => (uv ? `${(+uv.value).toFixed(2)} ${uv.unit}` : "—");
+
+// Deterministic reconciliations: show the model's original value, the deterministic
+// solver's authoritative value, and whether it will survive the provenance gate — so
+// the engineer sees it is a system calculation, not an LLM result, before approving.
+function renderReconciliations(out, recs) {
+  if (!recs || !recs.length) return;
+  const wrap = el(`<div style="margin-top:14px"><h2>Deterministic reconciliations (${recs.length})</h2>
+    <p class="sub">Where the model left an outlet unknown or set a value that fails verification, the deterministic engine — not the model — computes the authoritative outlet. The model's original value is preserved; configurations the engine cannot model are reported, never guessed.</p>
+    <div class="list" id="recon-list"></div></div>`);
+  const rl = wrap.querySelector("#recon-list");
+  for (const r of recs) {
+    if (r.status === "corrected") {
+      const kept = r.will_persist !== false;
+      const rows = (r.reconciled_properties || []).map((p) =>
+        `<div class="expl"><span class="mono">${esc(r.outlet)}.${esc(p)}</span>: model <b>${esc(uvStr(r.model_values && r.model_values[p]))}</b> → solver <b>${esc(uvStr(r.solver_values && r.solver_values[p]))}</b></div>`).join("");
+      rl.append(el(`<div class="finding ${kept ? "info" : "warning"}">
+        <div class="title">${esc(r.node)} <span class="mono" style="color:var(--muted)">${esc(r.kind || "")}</span> — deterministic correction ${kept ? "✓ keeps on apply" : "⚠ will be stripped on apply"}</div>
+        ${rows}
+        ${r.note ? `<div class="sugg">${esc(r.note)}</div>` : ""}
+        <div class="sugg" style="color:var(--muted)">deterministic system calculation (solve_energy_balance) — not an LLM value</div></div>`));
+    } else {
+      rl.append(el(`<div class="finding warning">
+        <div class="title">${esc(r.node)} <span class="mono" style="color:var(--muted)">${esc(r.kind || "")}</span> — unsupported, not solved</div>
+        <div class="expl">${esc(r.reason || "")}</div>
+        <div class="sugg">affected: <b>${esc((r.reconcilable_properties || []).join(", "))}</b> — nothing was invented</div></div>`));
+    }
+  }
+  out.append(wrap);
+}
+
 function renderPlan(out, plan) {
   out.innerHTML = `<div class="note">${esc(plan.final_text || "(model gave no summary)")}</div>
     <h2>Proposed changes (${plan.proposals.length}) — review before applying</h2>`;
   for (const p of plan.proposals) out.append(el(`<div class="proposal">${esc(p.tool)} ${esc(JSON.stringify(p.arguments))}</div>`));
+
+  renderReconciliations(out, plan.reconciliations);
 
   const prov = plan.provenance || [];
   const flagged = prov.filter(i => i.flagged);
@@ -432,6 +465,12 @@ function renderPlan(out, plan) {
         applyOut.innerHTML = `<div class="finding warning"><div class="title">Project changed since this plan was reviewed</div>
           <div class="expl">${esc(r.message || "Re-run the plan and review against the current project.")}</div></div>`;
         toast("Project changed — re-run the plan");
+        state.plan = null; await openProject(state.projectId); return;
+      }
+      if (r.applied_ok === false) {
+        applyOut.innerHTML = `<div class="finding error"><div class="title">Not applied — nothing was persisted</div>
+          <div class="expl">${esc(r.message || "One or more approved operations could not be applied.")}</div></div>`;
+        toast("Apply failed — nothing persisted");
         state.plan = null; await openProject(state.projectId); return;
       }
       const stripped = r.stripped || [];
