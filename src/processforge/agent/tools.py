@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from typing import Callable, Optional
 
 from ..ai.provider import ToolCall, ToolSpec
-from ..calc.balances import mass_balance_around
+from ..calc.balances import mass_balance_around, solve_outlet_state
 from ..calc.errors import CalculationError
 from ..domain.models import (
     Equipment,
@@ -179,6 +179,33 @@ class EngineeringTools:
             raise ToolError("run_mass_balance requires 'equipment_id'")
         return mass_balance_around(self.project, eq_id).model_dump()
 
+    def _solve_energy_balance(self, args: dict) -> dict:
+        """Deterministically solve and SET the node's single unknown outlet state.
+
+        The arithmetic lives in the calc engine, not the model: it computes the outlet
+        mass flow (mass balance) and temperature (sensible-heat energy balance) from the
+        fully-specified inlets and writes them onto the outlet stream, so the agent
+        never has to do the calculation. The written values re-run the stream dimension
+        validators and are classified by the provenance gate as a verified derivation.
+        """
+        eq_id = args.get("equipment_id")
+        if not eq_id:
+            raise ToolError("solve_energy_balance requires 'equipment_id'")
+        sol = solve_outlet_state(self.project, eq_id)
+        outlet = self.project.stream_by_id(sol.outlet_stream)
+        if outlet is None:  # pragma: no cover - solver already guaranteed it exists
+            raise ToolError(f"outlet stream {sol.outlet_stream!r} vanished")
+        data = outlet.model_dump()
+        data["mass_flow"] = {"value": sol.outlet_mass_flow_kg_s, "unit": "kg/s"}
+        data["temperature"] = {"value": sol.outlet_temperature_k, "unit": "K"}
+        if data.get("cp") is None:
+            data["cp"] = {"value": sol.outlet_cp_j_per_kg_k, "unit": "J/(kg*K)"}
+        updated = Stream.model_validate(data)  # re-runs dimension validators
+        idx = self.project.streams.index(outlet)
+        self.project.streams[idx] = updated
+        self.project.touch()
+        return sol.model_dump()
+
     def _run_validation(self, args: dict) -> dict:
         report = validate_project(self.project)
         return {
@@ -248,6 +275,19 @@ class EngineeringTools:
                  "properties": {"equipment_id": {"type": "string"}},
                  "required": ["equipment_id"]},
                 False, self._run_mass_balance,
+            ),
+            ToolDef(
+                "solve_energy_balance",
+                "Deterministically compute a node's unknown outlet mass flow and "
+                "temperature from its fully-specified inlets (overall mass balance + "
+                "sensible-heat energy balance) and set them on the outlet stream. Use "
+                "this instead of calculating the outlet yourself. Requires the node to "
+                "have exactly one outlet stream and every inlet to have mass flow, "
+                "temperature and cp.",
+                {"type": "object",
+                 "properties": {"equipment_id": {"type": "string"}},
+                 "required": ["equipment_id"]},
+                True, self._solve_energy_balance,
             ),
             ToolDef("run_validation", "Run the deterministic validation engine on the project.",
                     {"type": "object", "properties": {}}, False, self._run_validation),

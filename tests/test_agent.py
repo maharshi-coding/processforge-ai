@@ -1,9 +1,11 @@
+import pytest
+
 from processforge.agent import AgentConfig, Orchestrator
 from processforge.ai import OfflineRuleBasedPlanner, extract_equipment
 from processforge.ai.provider import ModelProvider, ProviderResponse, ToolCall
 from processforge.domain.models import new_project
 
-ALLOWED_WRITE_TOOLS = {"add_equipment", "add_stream", "set_stream"}
+ALLOWED_WRITE_TOOLS = {"add_equipment", "add_stream", "set_stream", "solve_energy_balance"}
 
 
 def test_extract_equipment_order():
@@ -160,3 +162,38 @@ def test_agent_coerces_string_null_refs():
     assert preview.stream_by_id("P1").target is None
     # both writes became approval-gated proposals
     assert {p.tool for p in res.proposals} == {"add_equipment", "add_stream"}
+
+
+def test_solver_tool_produces_verified_outlet():
+    # Full workflow via a scripted model: build a mixer + two feeds + an unknown outlet,
+    # then call solve_energy_balance. The deterministic solver fills the outlet, the
+    # balances close, provenance marks the outlet a VERIFIED derivation, and the project
+    # validates — the model itself never does the arithmetic.
+    batch = [
+        ToolCall("add_equipment", {"id": "M1", "kind": "mixer"}),
+        ToolCall("add_stream", {"id": "F1", "source": None, "target": "M1",
+                                "mass_flow": {"value": 2.0, "unit": "kg/s"},
+                                "temperature": {"value": 20, "unit": "degC"},
+                                "cp": {"value": 4.18, "unit": "kJ/(kg*K)"}}),
+        ToolCall("add_stream", {"id": "F2", "source": None, "target": "M1",
+                                "mass_flow": {"value": 1.0, "unit": "kg/s"},
+                                "temperature": {"value": 80, "unit": "degC"},
+                                "cp": {"value": 4.18, "unit": "kJ/(kg*K)"}}),
+        ToolCall("add_stream", {"id": "P1", "source": "M1", "target": None}),
+        ToolCall("solve_energy_balance", {"equipment_id": "M1"}),
+    ]
+    request = ("Mix F1 2 kg/s at 20 degC cp 4.18 kJ/(kg*K) and F2 1 kg/s at 80 degC "
+               "cp 4.18 kJ/(kg*K) in mixer M1; solve outlet P1.")
+    res = Orchestrator(_ScriptedProvider([batch])).plan(request, new_project("mix"))
+
+    assert all(e.ok for e in res.executed)  # every tool call succeeded
+    p1 = res.preview_project.stream_by_id("P1")
+    assert p1.mass_flow.to("kg/s") == pytest.approx(3.0)      # deterministic, exact
+    assert p1.temperature.to("degC") == pytest.approx(40.0)   # deterministic, exact
+    # both balances pass -> VALIDATED (not merely INCOMPLETE or FAILED)
+    assert res.preview_validation["completeness"] == "validated"
+    # provenance: the solved outlet temperature is an evidence-backed derivation
+    prov = {(i["entity"], i["property"]): i for i in res.provenance}
+    assert prov[("P1", "temperature")]["provenance"] == "derived_verified"
+    assert prov[("P1", "temperature")]["flagged"] is False
+    assert prov[("P1", "mass_flow")]["provenance"] == "derived_verified"
