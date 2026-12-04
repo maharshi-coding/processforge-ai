@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import json
 import platform
+import sys
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -41,7 +42,10 @@ from processforge.security.offline import (
 )
 
 HOST = "http://127.0.0.1:11434"
-EVID = Path(__file__).resolve().parent
+# Optional run label (argv[1]) → write this run's evidence into its own subfolder so
+# successive runs (raw / after a fix / with a new tool) are all preserved side by side.
+_LABEL = sys.argv[1] if len(sys.argv) > 1 else "."
+EVID = (Path(__file__).resolve().parent / _LABEL).resolve()
 EVID.mkdir(parents=True, exist_ok=True)
 
 settings = get_settings(refresh=True)
@@ -233,6 +237,7 @@ try:
             "steps": res.steps,
             "provider": res.provider,
             "is_language_model": res.is_language_model,
+            "provider_error": res.provider_error,
             "n_tool_calls": len(res.executed),
             "n_tool_errors": sum(1 for e in res.executed if not e.ok),
             "tool_calls": [{"tool": e.tool, "arguments": e.arguments, "write": e.write,

@@ -1,0 +1,64 @@
+{
+  "model": {
+    "name": "nemotron-3-nano:4b-q4_K_M",
+    "details": {
+      "parent_model": "",
+      "format": "gguf",
+      "family": "nemotron_h",
+      "families": [
+        "nemotron_h"
+      ],
+      "parameter_size": "4.0B",
+      "quantization_level": "Q4_K_M"
+    },
+    "num_ctx": 4096,
+    "think": false,
+    "timeout_s": 600.0,
+    "ollama_version": "0.40.19",
+    "platform": "Windows 10 AMD64",
+    "python": "3.11.9"
+  },
+  "blocked_non_local": [
+    "api.openai.com"
+  ],
+  "results": [
+    {
+      "test": "test1_adiabatic_mix",
+      "wall_time_s": 9.3,
+      "steps": 4,
+      "n_tool_calls": 3,
+      "n_tool_errors": 0,
+      "vram_gb": 2.82,
+      "processor": "100% GPU",
+      "model_mass": null,
+      "model_temp": null,
+      "gt_mass": 3.0,
+      "gt_temp_degC": 40.0,
+      "err_mass": null,
+      "err_temp_degC": null,
+      "completeness": "failed",
+      "n_flagged_provenance": 0
+    },
+    {
+      "test": "test2_unknown_outlet",
+      "error": "HTTPStatusError: Server error '500 Internal Server Error' for url 'http://127.0.0.1:11434/api/chat'\nFor more information check: https://developer.mozilla.org/en-US/docs/Web/HTTP/Status/500"
+    },
+    {
+      "test": "test3_three_inlet_mix",
+      "wall_time_s": 5.2,
+      "steps": 4,
+      "n_tool_calls": 3,
+      "n_tool_errors": 0,
+      "vram_gb": 2.82,
+      "processor": "100% GPU",
+      "model_mass": null,
+      "model_temp": null,
+      "gt_mass": 4.800000000000001,
+      "gt_temp_degC": 42.9375,
+      "err_mass": null,
+      "err_temp_degC": null,
+      "completeness": "failed",
+      "n_flagged_provenance": 0
+    }
+  ]
+}
