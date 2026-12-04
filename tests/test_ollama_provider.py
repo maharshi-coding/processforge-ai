@@ -88,3 +88,30 @@ def test_generate_parses_tool_calls(monkeypatch):
     assert [c.name for c in resp.tool_calls] == ["add_equipment", "run_validation"]
     assert resp.tool_calls[0].arguments == {"kind": "mixer", "id": "M1"}
     assert resp.tool_calls[1].arguments == {}
+
+
+def test_generate_strips_whitespace_in_tool_arguments(monkeypatch):
+    # Regression: Ollama's nemotron_h (Nemotron Nano) tool parser returns string
+    # argument values with a leading newline — e.g. {"kind": " \ntank"} — which made
+    # the agent's equipment-kind lookup fail and loop. The provider must normalize the
+    # surrounding whitespace without touching numbers, nesting, or inner content.
+    captured = {}
+    _patch_post(monkeypatch, captured, {
+        "content": "",
+        "tool_calls": [
+            {"function": {"name": " \nadd_equipment", "arguments": {
+                "id": " \nF1",
+                "kind": " \ntank",
+                "name": "\tTank F1 ",          # inner space preserved, ends trimmed
+                "position": {"x": 1, "y": 0},   # numbers untouched
+            }}},
+        ],
+    })
+    resp = OllamaProvider(model="nemotron-3-nano:4b-q4_K_M").generate(
+        [ChatMessage("user", "build")], max_tokens=128)
+    call = resp.tool_calls[0]
+    assert call.name == "add_equipment"
+    assert call.arguments["id"] == "F1"
+    assert call.arguments["kind"] == "tank"
+    assert call.arguments["name"] == "Tank F1"       # internal space kept, edges trimmed
+    assert call.arguments["position"] == {"x": 1, "y": 0}  # non-strings unchanged
