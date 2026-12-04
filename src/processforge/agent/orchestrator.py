@@ -20,7 +20,7 @@ from ..ai.provider import ChatMessage, ModelProvider, ToolCall
 from ..domain.models import Project
 from ..persistence.store import ProjectStore
 from ..validation.engine import validate_project
-from .provenance import analyze_provenance, strip_unsupported
+from .provenance import Provenance, analyze_provenance, strip_unsupported
 from .tools import EngineeringTools
 
 SYSTEM_PROMPT = (
@@ -70,6 +70,12 @@ class AgentConfig:
     # Per-turn generation cap. Bounds a small local model so it emits a short tool
     # call instead of running past its context window.
     max_tokens: int = 768
+    # After the model finishes, deterministically solve any solvable outlet whose value
+    # the model left unknown or set to a value that fails verification, so the scientific
+    # engine — not the model's arithmetic — is the authority. Bounded (one deterministic
+    # pass, no extra model inference) and transparent (recorded in ``reconciliations``;
+    # the raw model trace is untouched). Set False to observe the raw-model path.
+    deterministic_reconcile: bool = True
 
 
 @dataclass
@@ -92,6 +98,11 @@ class AgentResult:
     # Set when the provider call raised (e.g. the model server erroring mid-plan). The
     # plan stops gracefully and returns what it had rather than crashing the request.
     provider_error: Optional[str] = None
+    # Deterministic solver reconciliations applied after the model's turn: for each
+    # solvable node whose outlet the model left unknown or set to an unverified value,
+    # a record of what the model had and what the deterministic solver computed instead
+    # (or a transparent "unsupported" note when no deterministic tool covers it).
+    reconciliations: list[dict] = field(default_factory=list)
 
 
 class Orchestrator:
@@ -165,6 +176,10 @@ class Orchestrator:
                 payload = result.data if result.ok else {"error": result.error}
                 messages.append(ChatMessage("tool", json.dumps(payload)[:2000], name=call.name))
 
+        reconciliations: list[dict] = []
+        if self.config.deterministic_reconcile:
+            reconciliations = self._reconcile_outlets(preview, request, proposals)
+
         preview_validation = validate_project(preview)
         provenance = analyze_provenance(preview, request)
         return AgentResult(
@@ -188,7 +203,80 @@ class Orchestrator:
             provenance=provenance.to_list(),
             base_revision=base_revision,
             provider_error=provider_error,
+            reconciliations=reconciliations,
         )
+
+    # Values the engineer or user owns; never overridden by the deterministic solver.
+    _AUTHORITATIVE_PROV = frozenset({Provenance.USER_PROVIDED, Provenance.ASSUMPTION})
+    # Values the deterministic solver may replace: left unknown, or a model guess that
+    # did not pass verification. A DERIVED_VERIFIED value already closes, so it is left.
+    _RECONCILABLE_PROV = frozenset(
+        {Provenance.UNKNOWN, Provenance.UNSUPPORTED_AI, Provenance.DERIVED_UNVERIFIED}
+    )
+
+    def _reconcile_outlets(
+        self, preview: Project, request: str, proposals: list[Proposal]
+    ) -> list[dict]:
+        """Deterministically fix solvable outlets the model left unknown or set wrong.
+
+        For each node with exactly one outlet, if the outlet's mass flow / temperature is
+        unknown or failed verification (and is not a value the user/engineer provided),
+        invoke the deterministic ``solve_energy_balance`` tool to produce the authoritative
+        value. The model's original value is preserved in the returned record and in the
+        raw trace; a ``solve_energy_balance`` proposal is injected so the apply step
+        persists the deterministic value, not the model's. Nodes no deterministic tool can
+        solve are reported as ``"unsupported"`` rather than left silently wrong.
+
+        This is a single, bounded, deterministic pass — no extra model inference — so it
+        cannot loop or run away.
+        """
+        def _uv(uv) -> Optional[dict]:
+            return uv.model_dump() if uv is not None else None
+
+        prov = analyze_provenance(preview, request)
+        status = {(i.entity, i.property): i.provenance for i in prov.items}
+        tools = EngineeringTools(preview)
+        records: list[dict] = []
+
+        for eq in list(preview.equipment):
+            outlets = preview.outlets(eq.id)
+            if len(outlets) != 1:
+                continue
+            outlet = outlets[0]
+            mass_prov = status.get((outlet.id, "mass_flow"))
+            temp_prov = status.get((outlet.id, "temperature"))
+            # Respect anything the user/engineer fixed on the outlet.
+            if mass_prov in self._AUTHORITATIVE_PROV or temp_prov in self._AUTHORITATIVE_PROV:
+                continue
+            reconcilable = [p for p, pr in (("mass_flow", mass_prov), ("temperature", temp_prov))
+                            if pr in self._RECONCILABLE_PROV]
+            if not reconcilable:
+                continue  # outlet already known and verified — nothing to do
+
+            before = {"mass_flow": _uv(outlet.mass_flow), "temperature": _uv(outlet.temperature)}
+            result = tools.execute(ToolCall("solve_energy_balance", {"equipment_id": eq.id}))
+            if not result.ok:
+                records.append({
+                    "node": eq.id, "outlet": outlet.id, "status": "unsupported",
+                    "reconcilable_properties": reconcilable,
+                    "reason": result.error, "model_values": before,
+                })
+                continue
+
+            updated = preview.stream_by_id(outlet.id)
+            after = {"mass_flow": _uv(updated.mass_flow), "temperature": _uv(updated.temperature)}
+            records.append({
+                "node": eq.id, "outlet": outlet.id, "status": "corrected",
+                "reconciled_properties": reconcilable,
+                "model_values": before, "solver_values": after,
+                "solver": result.data,
+            })
+            # Make the deterministic solve part of the approved proposal set so apply()
+            # persists the authoritative value rather than the model's flagged one.
+            if not any(p.tool == "solve_energy_balance"
+                       and (p.arguments or {}).get("equipment_id") == eq.id for p in proposals):
+                proposals.append(Proposal("solve_energy_balance", {"equipment_id": eq.id}))
+        return records
 
     def apply(
         self,
