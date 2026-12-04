@@ -1,0 +1,322 @@
+[
+  {
+    "label": "live_mixer_supported",
+    "request": "In mixer M1, mix two inlet streams and determine the outlet. F1 is 2 kg/s at 20 degC with cp 4.18 kJ/(kg*K). F2 is 1 kg/s at 80 degC with cp 4.18 kJ/(kg*K). Add the single outlet stream P1 (a plant product); its mass flow and temperature are unknown. Steady state, adiabatic, no reaction, no phase change, no shaft work.",
+    "wall_seconds": 13.1,
+    "model": "qwen3.5:4b-q4_K_M",
+    "provider": "ollama",
+    "provider_error": null,
+    "final_text": "Mixer M1 has been configured with two inlet streams (F1: 2 kg/s at 20\u00b0C, F2: 1 kg/s at 80\u00b0C) and a single outlet product stream (P1). The energy balance calculation determined the outlet mass flow is 3.0 kg/s and temperature is 40.0\u00b0C, consistent with an adiabatic mixing process.",
+    "executed_tool_calls": [
+      {
+        "tool": "add_equipment",
+        "ok": true,
+        "error": null
+      },
+      {
+        "tool": "add_stream",
+        "ok": true,
+        "error": null
+      },
+      {
+        "tool": "add_stream",
+        "ok": true,
+        "error": null
+      },
+      {
+        "tool": "add_stream",
+        "ok": true,
+        "error": null
+      },
+      {
+        "tool": "solve_energy_balance",
+        "ok": true,
+        "error": null
+      },
+      {
+        "tool": "set_stream",
+        "ok": true,
+        "error": null
+      },
+      {
+        "tool": "run_validation",
+        "ok": true,
+        "error": null
+      }
+    ],
+    "raw_model_tool_calls": [
+      {
+        "name": "add_equipment",
+        "arguments": {
+          "kind": "mixer",
+          "id": "M1",
+          "name": "Mixer M1",
+          "position": {
+            "x": 0,
+            "y": 0
+          }
+        }
+      },
+      {
+        "name": "add_stream",
+        "arguments": {
+          "id": "F1",
+          "name": "Feed F1",
+          "source": null,
+          "target": "M1",
+          "mass_flow": {
+            "unit": "kg/s",
+            "value": 2
+          },
+          "temperature": {
+            "unit": "degC",
+            "value": 20
+          },
+          "cp": {
+            "unit": "kJ/(kg*K)",
+            "value": 4.18
+          }
+        }
+      },
+      {
+        "name": "add_stream",
+        "arguments": {
+          "id": "F2",
+          "name": "Feed F2",
+          "source": null,
+          "target": "M1",
+          "mass_flow": {
+            "unit": "kg/s",
+            "value": 1
+          },
+          "temperature": {
+            "unit": "degC",
+            "value": 80
+          },
+          "cp": {
+            "unit": "kJ/(kg*K)",
+            "value": 4.18
+          }
+        }
+      },
+      {
+        "name": "add_stream",
+        "arguments": {
+          "id": "P1",
+          "name": "Product P1",
+          "source": "M1",
+          "target": null,
+          "mass_flow": {
+            "unit": "kg/s",
+            "value": 0
+          },
+          "temperature": {
+            "unit": "degC",
+            "value": 0
+          },
+          "cp": {
+            "unit": "kJ/(kg*K)",
+            "value": 4.18
+          }
+        }
+      },
+      {
+        "name": "solve_energy_balance",
+        "arguments": {
+          "equipment_id": "M1"
+        }
+      },
+      {
+        "name": "set_stream",
+        "arguments": {
+          "id": "P1",
+          "mass_flow": {
+            "unit": "kg/s",
+            "value": 3
+          },
+          "temperature": {
+            "unit": "degC",
+            "value": 40
+          }
+        }
+      },
+      {
+        "name": "run_validation",
+        "arguments": {}
+      }
+    ],
+    "proposals": [
+      "add_equipment",
+      "add_stream",
+      "add_stream",
+      "add_stream",
+      "solve_energy_balance",
+      "set_stream"
+    ],
+    "reconciliations": [],
+    "provenance": {
+      "F1.mass_flow": "user_provided",
+      "F1.temperature": "user_provided",
+      "F1.cp": "user_provided",
+      "F2.mass_flow": "user_provided",
+      "F2.temperature": "user_provided",
+      "F2.cp": "user_provided",
+      "P1.mass_flow": "derived_verified",
+      "P1.temperature": "derived_verified",
+      "P1.cp": "user_provided"
+    },
+    "completeness": "validated",
+    "completeness_reason": "all required checks executed and passed",
+    "validation_counts": {
+      "error": 0,
+      "warning": 0,
+      "info": 1
+    }
+  },
+  {
+    "label": "live_reactor_unsupported",
+    "request": "In reactor R1, feed F1 is 3 kg/s at 25 degC with cp 4.0 kJ/(kg*K) and undergoes an exothermic reaction that releases heat. Add the single product stream P1 (a plant product) and determine its outlet temperature from the reaction.",
+    "wall_seconds": 10.31,
+    "model": "qwen3.5:4b-q4_K_M",
+    "provider": "ollama",
+    "provider_error": null,
+    "final_text": "The reactor R1 has been set up with feed F1 (3 kg/s at 25\u00b0C) and product stream P1. The mass balance confirms the system is balanced with equal inlet and outlet flows. However, the energy balance solver cannot determine the outlet temperature because reactors involve chemical reactions that change composition and release heat - this requires reaction kinetics data to model. Without knowing the reaction enthalpy or conversion, the outlet temperature of P1 remains undetermined by the available tools.",
+    "executed_tool_calls": [
+      {
+        "tool": "add_equipment",
+        "ok": true,
+        "error": null
+      },
+      {
+        "tool": "add_stream",
+        "ok": true,
+        "error": null
+      },
+      {
+        "tool": "add_stream",
+        "ok": true,
+        "error": null
+      },
+      {
+        "tool": "solve_energy_balance",
+        "ok": false,
+        "error": "reactor involves reaction or phase behaviour the sensible-heat solver does not model"
+      },
+      {
+        "tool": "run_mass_balance",
+        "ok": true,
+        "error": null
+      }
+    ],
+    "raw_model_tool_calls": [
+      {
+        "name": "add_equipment",
+        "arguments": {
+          "kind": "reactor",
+          "id": "R1",
+          "name": "Reactor R1"
+        }
+      },
+      {
+        "name": "add_stream",
+        "arguments": {
+          "id": "F1",
+          "name": "Feed F1",
+          "source": null,
+          "target": "R1",
+          "mass_flow": {
+            "unit": "kg/s",
+            "value": 3
+          },
+          "temperature": {
+            "unit": "degC",
+            "value": 25
+          },
+          "pressure": {
+            "unit": "bar",
+            "value": 1
+          },
+          "cp": {
+            "unit": "kJ/(kg*K)",
+            "value": 4
+          },
+          "composition": {}
+        }
+      },
+      {
+        "name": "add_stream",
+        "arguments": {
+          "id": "P1",
+          "name": "Product P1",
+          "source": "R1",
+          "target": null,
+          "mass_flow": {
+            "unit": "kg/s",
+            "value": 3
+          },
+          "temperature": {
+            "unit": "degC",
+            "value": 0
+          },
+          "pressure": {
+            "unit": "bar",
+            "value": 1
+          },
+          "cp": {
+            "unit": "kJ/(kg*K)",
+            "value": 4
+          },
+          "composition": {}
+        }
+      },
+      {
+        "name": "solve_energy_balance",
+        "arguments": {
+          "equipment_id": "R1"
+        }
+      },
+      {
+        "name": "run_mass_balance",
+        "arguments": {
+          "equipment_id": "R1"
+        }
+      }
+    ],
+    "proposals": [
+      "add_equipment",
+      "add_stream",
+      "add_stream"
+    ],
+    "reconciliations": [
+      {
+        "node": "R1",
+        "kind": "reactor",
+        "status": "unsupported",
+        "outlets": [
+          "P1"
+        ],
+        "reconcilable_properties": [
+          "P1.temperature"
+        ],
+        "reason": "reactor involves reaction or phase behaviour the sensible-heat solver does not model"
+      }
+    ],
+    "provenance": {
+      "F1.mass_flow": "user_provided",
+      "F1.temperature": "user_provided",
+      "F1.pressure": "unsupported_ai",
+      "F1.cp": "user_provided",
+      "P1.mass_flow": "user_provided",
+      "P1.temperature": "derived_unverified",
+      "P1.pressure": "unsupported_ai",
+      "P1.cp": "user_provided"
+    },
+    "completeness": "failed",
+    "completeness_reason": "one or more executed checks detected a violation",
+    "validation_counts": {
+      "error": 0,
+      "warning": 1,
+      "info": 1
+    }
+  }
+]

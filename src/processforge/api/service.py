@@ -148,6 +148,13 @@ class ProcessForgeService:
     def agent_apply(self, project_id: str, proposals: list[dict], request: str = "",
                     approved: Optional[list] = None,
                     base_revision: Optional[int] = None) -> dict:
+        # Approval-based application requires the reviewed revision so the stale-proposal
+        # guard always runs. The HTTP model makes it mandatory; this defends any other
+        # caller from bypassing the guard by omitting it.
+        if base_revision is None:
+            raise ServiceError(
+                "base_revision is required to apply a reviewed plan; re-run the plan to "
+                "obtain the reviewed revision, then apply against it")
         project = self.load(project_id)
         provider, _ = select_provider(self.settings)
         parsed = [Proposal(tool=p["tool"], arguments=p.get("arguments", {})) for p in proposals]

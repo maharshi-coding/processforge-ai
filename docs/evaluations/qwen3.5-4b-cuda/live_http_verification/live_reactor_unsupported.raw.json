@@ -1,0 +1,528 @@
+{
+  "http_status": 200,
+  "response": {
+    "provider": "ollama",
+    "model": "qwen3.5:4b-q4_K_M",
+    "is_language_model": true,
+    "final_text": "The reactor R1 has been set up with feed F1 (3 kg/s at 25\u00b0C) and product stream P1. The mass balance confirms the system is balanced with equal inlet and outlet flows. However, the energy balance solver cannot determine the outlet temperature because reactors involve chemical reactions that change composition and release heat - this requires reaction kinetics data to model. Without knowing the reaction enthalpy or conversion, the outlet temperature of P1 remains undetermined by the available tools.",
+    "steps": 6,
+    "executed": [
+      {
+        "tool": "add_equipment",
+        "arguments": {
+          "kind": "reactor",
+          "id": "R1",
+          "name": "Reactor R1"
+        },
+        "ok": true,
+        "write": true,
+        "data": {
+          "id": "R1",
+          "kind": "reactor",
+          "name": "Reactor R1"
+        },
+        "error": null
+      },
+      {
+        "tool": "add_stream",
+        "arguments": {
+          "id": "F1",
+          "name": "Feed F1",
+          "source": null,
+          "target": "R1",
+          "mass_flow": {
+            "unit": "kg/s",
+            "value": 3
+          },
+          "temperature": {
+            "unit": "degC",
+            "value": 25
+          },
+          "pressure": {
+            "unit": "bar",
+            "value": 1
+          },
+          "cp": {
+            "unit": "kJ/(kg*K)",
+            "value": 4
+          },
+          "composition": {}
+        },
+        "ok": true,
+        "write": true,
+        "data": {
+          "id": "F1",
+          "source": null,
+          "target": "R1"
+        },
+        "error": null
+      },
+      {
+        "tool": "add_stream",
+        "arguments": {
+          "id": "P1",
+          "name": "Product P1",
+          "source": "R1",
+          "target": null,
+          "mass_flow": {
+            "unit": "kg/s",
+            "value": 3
+          },
+          "temperature": {
+            "unit": "degC",
+            "value": 0
+          },
+          "pressure": {
+            "unit": "bar",
+            "value": 1
+          },
+          "cp": {
+            "unit": "kJ/(kg*K)",
+            "value": 4
+          },
+          "composition": {}
+        },
+        "ok": true,
+        "write": true,
+        "data": {
+          "id": "P1",
+          "source": "R1",
+          "target": null
+        },
+        "error": null
+      },
+      {
+        "tool": "solve_energy_balance",
+        "arguments": {
+          "equipment_id": "R1"
+        },
+        "ok": false,
+        "write": true,
+        "data": {},
+        "error": "reactor involves reaction or phase behaviour the sensible-heat solver does not model"
+      },
+      {
+        "tool": "run_mass_balance",
+        "arguments": {
+          "equipment_id": "R1"
+        },
+        "ok": true,
+        "write": false,
+        "data": {
+          "node": "R1",
+          "basis": "kg/s",
+          "total_in": 3.0,
+          "total_out": 3.0,
+          "residual": 0.0,
+          "relative_residual": 0.0,
+          "balanced": true,
+          "rel_tol": 1e-06,
+          "abs_tol": 1e-09,
+          "components": [],
+          "assumptions": [],
+          "inputs": [
+            "F1",
+            "P1"
+          ]
+        },
+        "error": null
+      }
+    ],
+    "proposals": [
+      {
+        "tool": "add_equipment",
+        "arguments": {
+          "kind": "reactor",
+          "id": "R1",
+          "name": "Reactor R1"
+        }
+      },
+      {
+        "tool": "add_stream",
+        "arguments": {
+          "id": "F1",
+          "name": "Feed F1",
+          "source": null,
+          "target": "R1",
+          "mass_flow": {
+            "unit": "kg/s",
+            "value": 3
+          },
+          "temperature": {
+            "unit": "degC",
+            "value": 25
+          },
+          "pressure": {
+            "unit": "bar",
+            "value": 1
+          },
+          "cp": {
+            "unit": "kJ/(kg*K)",
+            "value": 4
+          },
+          "composition": {}
+        }
+      },
+      {
+        "tool": "add_stream",
+        "arguments": {
+          "id": "P1",
+          "name": "Product P1",
+          "source": "R1",
+          "target": null,
+          "mass_flow": {
+            "unit": "kg/s",
+            "value": 3
+          },
+          "temperature": {
+            "unit": "degC",
+            "value": 0
+          },
+          "pressure": {
+            "unit": "bar",
+            "value": 1
+          },
+          "cp": {
+            "unit": "kJ/(kg*K)",
+            "value": 4
+          },
+          "composition": {}
+        }
+      }
+    ],
+    "preview_project": {
+      "id": "proj-84e07509",
+      "name": "live_reactor_unsupported",
+      "schema_version": 1,
+      "description": "",
+      "created_at": "2026-12-04T11:55:36.388731Z",
+      "updated_at": "2026-12-04T11:55:43.473254Z",
+      "revision": 3,
+      "components": [],
+      "equipment": [
+        {
+          "id": "R1",
+          "name": "Reactor R1",
+          "kind": "reactor",
+          "position": {
+            "x": 0.0,
+            "y": 0.0
+          },
+          "params": {}
+        }
+      ],
+      "streams": [
+        {
+          "id": "F1",
+          "name": "Feed F1",
+          "source": null,
+          "target": "R1",
+          "mass_flow": {
+            "value": 3.0,
+            "unit": "kg/s"
+          },
+          "temperature": {
+            "value": 25.0,
+            "unit": "degC"
+          },
+          "pressure": {
+            "value": 1.0,
+            "unit": "bar"
+          },
+          "cp": {
+            "value": 4.0,
+            "unit": "kJ/(kg*K)"
+          },
+          "composition": {}
+        },
+        {
+          "id": "P1",
+          "name": "Product P1",
+          "source": "R1",
+          "target": null,
+          "mass_flow": {
+            "value": 3.0,
+            "unit": "kg/s"
+          },
+          "temperature": {
+            "value": 0.0,
+            "unit": "degC"
+          },
+          "pressure": {
+            "value": 1.0,
+            "unit": "bar"
+          },
+          "cp": {
+            "value": 4.0,
+            "unit": "kJ/(kg*K)"
+          },
+          "composition": {}
+        }
+      ],
+      "requirements": [],
+      "assumptions": []
+    },
+    "preview_validation": {
+      "counts": {
+        "error": 0,
+        "warning": 1,
+        "info": 1
+      },
+      "ok": true,
+      "completeness": "failed",
+      "completeness_reason": "one or more executed checks detected a violation",
+      "checks": [
+        {
+          "check": "mass_balance",
+          "title": "Mass balance around R1",
+          "entity": "R1",
+          "entity_kind": "equipment",
+          "status": "passed",
+          "required": true,
+          "missing_inputs": [],
+          "detail": "mass in = mass out within tolerance"
+        },
+        {
+          "check": "energy_balance",
+          "title": "Energy balance around R1",
+          "entity": "R1",
+          "entity_kind": "equipment",
+          "status": "failed",
+          "required": true,
+          "missing_inputs": [],
+          "detail": "residual 3e+05 W (100.00%); add a duty, correct temperatures/cp, or confirm a non-sensible-heat effect"
+        }
+      ],
+      "findings": [
+        {
+          "rule": "energy_balance_unbalanced",
+          "severity": "warning",
+          "title": "Sensible-heat energy balance does not close",
+          "explanation": "Around 'R1': H_in = 0 W, duty = 0 W, H_out = -3e+05 W (residual 3e+05 W, 100.00%).",
+          "entity": "R1",
+          "entity_kind": "equipment",
+          "values": {
+            "enthalpy_in": 0.0,
+            "duty": 0.0,
+            "enthalpy_out": -300000.0,
+            "residual": 300000.0
+          },
+          "expected": "|residual| / scale <= 0.001 (sensible-heat model)",
+          "reference": "sensible-heat energy balance (assumptions attached)",
+          "suggestion": "Add a duty, correct temperatures/cp, or confirm a non-sensible-heat effect."
+        },
+        {
+          "rule": "no_requirements",
+          "severity": "info",
+          "title": "No design requirements recorded",
+          "explanation": "The project has no stated design requirements to trace against.",
+          "entity": "proj-84e07509",
+          "entity_kind": "project",
+          "values": {},
+          "expected": "design intent captured as requirements",
+          "reference": "engineering provenance",
+          "suggestion": "Record the design basis/requirements for traceability."
+        }
+      ]
+    },
+    "provenance": [
+      {
+        "entity": "F1",
+        "entity_kind": "stream",
+        "property": "mass_flow",
+        "value": "3 kg/s",
+        "provenance": "user_provided",
+        "justification": "matches a value in the request",
+        "flagged": false
+      },
+      {
+        "entity": "F1",
+        "entity_kind": "stream",
+        "property": "temperature",
+        "value": "25 degC",
+        "provenance": "user_provided",
+        "justification": "matches a value in the request",
+        "flagged": false
+      },
+      {
+        "entity": "F1",
+        "entity_kind": "stream",
+        "property": "pressure",
+        "value": "1 bar",
+        "provenance": "unsupported_ai",
+        "justification": "pressure not in the request and not a verified derivation",
+        "flagged": true
+      },
+      {
+        "entity": "F1",
+        "entity_kind": "stream",
+        "property": "cp",
+        "value": "4 kJ/(kg*K)",
+        "provenance": "user_provided",
+        "justification": "matches a value in the request",
+        "flagged": false
+      },
+      {
+        "entity": "P1",
+        "entity_kind": "stream",
+        "property": "mass_flow",
+        "value": "3 kg/s",
+        "provenance": "user_provided",
+        "justification": "matches a value in the request",
+        "flagged": false
+      },
+      {
+        "entity": "P1",
+        "entity_kind": "stream",
+        "property": "temperature",
+        "value": "0 degC",
+        "provenance": "derived_unverified",
+        "justification": "outlet temperature; balance around R1 does NOT close (residual 3e+05)",
+        "flagged": true
+      },
+      {
+        "entity": "P1",
+        "entity_kind": "stream",
+        "property": "pressure",
+        "value": "1 bar",
+        "provenance": "unsupported_ai",
+        "justification": "pressure not in the request and not a verified derivation",
+        "flagged": true
+      },
+      {
+        "entity": "P1",
+        "entity_kind": "stream",
+        "property": "cp",
+        "value": "4 kJ/(kg*K)",
+        "provenance": "user_provided",
+        "justification": "matches a value in the request",
+        "flagged": false
+      }
+    ],
+    "base_revision": 0,
+    "provider_error": null,
+    "reconciliations": [
+      {
+        "node": "R1",
+        "kind": "reactor",
+        "status": "unsupported",
+        "outlets": [
+          "P1"
+        ],
+        "reconcilable_properties": [
+          "P1.temperature"
+        ],
+        "reason": "reactor involves reaction or phase behaviour the sensible-heat solver does not model"
+      }
+    ],
+    "trace": [
+      {
+        "step": 0,
+        "text": "",
+        "tool_calls": [
+          {
+            "name": "add_equipment",
+            "arguments": {
+              "kind": "reactor",
+              "id": "R1",
+              "name": "Reactor R1"
+            }
+          }
+        ]
+      },
+      {
+        "step": 1,
+        "text": "",
+        "tool_calls": [
+          {
+            "name": "add_stream",
+            "arguments": {
+              "id": "F1",
+              "name": "Feed F1",
+              "source": null,
+              "target": "R1",
+              "mass_flow": {
+                "unit": "kg/s",
+                "value": 3
+              },
+              "temperature": {
+                "unit": "degC",
+                "value": 25
+              },
+              "pressure": {
+                "unit": "bar",
+                "value": 1
+              },
+              "cp": {
+                "unit": "kJ/(kg*K)",
+                "value": 4
+              },
+              "composition": {}
+            }
+          }
+        ]
+      },
+      {
+        "step": 2,
+        "text": "",
+        "tool_calls": [
+          {
+            "name": "add_stream",
+            "arguments": {
+              "id": "P1",
+              "name": "Product P1",
+              "source": "R1",
+              "target": null,
+              "mass_flow": {
+                "unit": "kg/s",
+                "value": 3
+              },
+              "temperature": {
+                "unit": "degC",
+                "value": 0
+              },
+              "pressure": {
+                "unit": "bar",
+                "value": 1
+              },
+              "cp": {
+                "unit": "kJ/(kg*K)",
+                "value": 4
+              },
+              "composition": {}
+            }
+          }
+        ]
+      },
+      {
+        "step": 3,
+        "text": "",
+        "tool_calls": [
+          {
+            "name": "solve_energy_balance",
+            "arguments": {
+              "equipment_id": "R1"
+            }
+          }
+        ]
+      },
+      {
+        "step": 4,
+        "text": "",
+        "tool_calls": [
+          {
+            "name": "run_mass_balance",
+            "arguments": {
+              "equipment_id": "R1"
+            }
+          }
+        ]
+      },
+      {
+        "step": 5,
+        "text": "The reactor R1 has been set up with feed F1 (3 kg/s at 25\u00b0C) and product stream P1. The mass balance confirms the system is balanced with equal inlet and outlet flows. However, the energy balance solver cannot determine the outlet temperature because reactors involve chemical reactions that change composition and release heat - this requires reaction kinetics data to model. Without knowing the reaction enthalpy or conversion, the outlet temperature of P1 remains undetermined by the available tools.",
+        "tool_calls": []
+      }
+    ]
+  }
+}

@@ -17,7 +17,8 @@ from dataclasses import dataclass, field
 from typing import Optional
 
 from ..ai.provider import ChatMessage, ModelProvider, ToolCall
-from ..domain.models import EquipmentKind, Project
+from ..calc.balances import sensible_heat_outlet_supported, unsupported_outlet_reason
+from ..domain.models import Project
 from ..persistence.store import ProjectStore
 from ..validation.engine import validate_project
 from .provenance import Provenance, analyze_provenance, strip_unsupported
@@ -213,17 +214,6 @@ class Orchestrator:
     _RECONCILABLE_PROV = frozenset(
         {Provenance.UNKNOWN, Provenance.UNSUPPORTED_AI, Provenance.DERIVED_UNVERIFIED}
     )
-    # Equipment kinds whose single-outlet sensible-heat energy balance the deterministic
-    # engine actually models, so the reconciliation pass may auto-solve them. Kinds that
-    # involve reaction or phase behaviour (reactor, separator) or multiple outlets
-    # (splitter, separator) are deliberately excluded: the pass reports them as
-    # ``"unsupported"`` rather than manufacture a physically meaningless outlet. This is
-    # a safety guard on an existing capability, not a new engineering model.
-    _SOLVABLE_KINDS = frozenset(
-        {EquipmentKind.MIXER, EquipmentKind.TANK, EquipmentKind.HEAT_EXCHANGER,
-         EquipmentKind.PUMP, EquipmentKind.VALVE, EquipmentKind.COMPRESSOR}
-    )
-
     def _reconcile_outlets(
         self, preview: Project, request: str, proposals: list[Proposal]
     ) -> list[dict]:
@@ -265,19 +255,17 @@ class Orchestrator:
             if not outlets:
                 continue
 
-            # Guard: only auto-solve configurations the sensible-heat single-outlet
-            # solver is a valid model for. Everything else is reported, never guessed.
-            if eq.kind not in self._SOLVABLE_KINDS or len(outlets) != 1:
+            # Guard: only auto-solve configurations whose governing outlet equation is the
+            # adiabatic sensible-heat balance with every needed input available (the solver
+            # enforces the same rule, so the model-invoked tool cannot bypass it). A single
+            # outlet is not enough — a work/duty/reaction/phase device is reported, never
+            # guessed.
+            if len(outlets) != 1 or not sensible_heat_outlet_supported(eq):
                 unresolved = _unresolved(outlets)
                 if unresolved:
-                    if len(outlets) != 1:
-                        reason = (f"node has {len(outlets)} outlets; the deterministic "
-                                  "solver handles exactly one outlet (single-outlet "
-                                  "sensible-heat energy balance)")
-                    else:
-                        reason = (f"{eq.kind.value} is not covered by the sensible-heat "
-                                  "solver — it involves reaction or phase behaviour the "
-                                  "deterministic engine does not model")
+                    reason = (f"node has {len(outlets)} outlets; the deterministic solver "
+                              "handles exactly one outlet (single-outlet sensible-heat "
+                              "energy balance)") if len(outlets) != 1 else unsupported_outlet_reason(eq)
                     records.append({
                         "node": eq.id, "kind": eq.kind.value, "status": "unsupported",
                         "outlets": [o.id for o in outlets],

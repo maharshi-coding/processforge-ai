@@ -7,6 +7,7 @@ from processforge.calc import (
     normalize_composition,
 )
 from processforge.calc.balances import solve_outlet_state
+from processforge.calc.errors import UnsupportedConfigurationError
 from processforge.calc.streams import PhysicalRangeError
 from processforge.domain.models import (
     Equipment,
@@ -202,3 +203,35 @@ def test_solver_requires_exactly_one_outlet():
     p.add_stream(Stream(id="o2", source="S1", target=None))
     with pytest.raises(MissingDataError):
         solve_outlet_state(p, "S1")
+
+
+def _one_in_one_out(kind, params=None):
+    p = new_project("u")
+    p.add_equipment(Equipment(id="E1", kind=EquipmentKind(kind), params=params or {}))
+    p.add_stream(Stream(id="in", source=None, target="E1", mass_flow=UnitValue(value=2, unit="kg/s"),
+                        temperature=UnitValue(value=20, unit="degC"), cp=UnitValue(value=4180, unit="J/(kg*K)")))
+    p.add_stream(Stream(id="out", source="E1", target=None))  # unknown outlet
+    return p
+
+
+@pytest.mark.parametrize("kind", ["reactor", "pump", "compressor", "valve"])
+def test_solver_refuses_unsupported_kinds(kind):
+    # A single outlet with fully-specified inlets is NOT sufficient: the sensible-heat
+    # solver must refuse work/pressure/reaction devices rather than return an adiabatic
+    # pass-through. This guards the model-invoked tool, not just the automatic pass.
+    with pytest.raises(UnsupportedConfigurationError):
+        solve_outlet_state(_one_in_one_out(kind), "E1")
+
+
+def test_solver_refuses_heat_exchanger_without_duty():
+    # A heat exchanger's outlet temperature is undetermined without a specified duty;
+    # the solver must refuse rather than assume an adiabatic (no-transfer) exchanger.
+    with pytest.raises(UnsupportedConfigurationError):
+        solve_outlet_state(_one_in_one_out("heat_exchanger"), "E1")
+
+
+def test_solver_allows_heat_exchanger_with_duty():
+    # With a duty the balance is determinate, so the heat exchanger may be solved.
+    p = _one_in_one_out("heat_exchanger", params={"duty": UnitValue(value=8360, unit="W")})
+    sol = solve_outlet_state(p, "E1")
+    assert sol.outlet_temperature_degc == pytest.approx(21.0)  # 8360/(2*4180)=1 K rise

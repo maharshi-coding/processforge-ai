@@ -16,8 +16,8 @@ import math
 
 from pydantic import BaseModel, Field
 
-from ..domain.models import Project, Stream
-from .errors import MissingDataError, NumericalError
+from ..domain.models import EquipmentKind, Project, Stream
+from .errors import MissingDataError, NumericalError, UnsupportedConfigurationError
 from .streams import normalize_composition, total_mass_flow_kg_s
 
 # Default engineering tolerances. Relative tolerance is the primary gate; the
@@ -286,6 +286,44 @@ class OutletSolution(BaseModel):
     inputs: list[str] = Field(default_factory=list)
 
 
+# Equipment kinds whose single-outlet *adiabatic* sensible-heat energy balance is the
+# governing equation for the outlet. These are the only kinds the solver will solve with
+# no driving term. A single outlet is NOT sufficient evidence that this equation applies.
+SOLVER_ADIABATIC_KINDS = frozenset({EquipmentKind.MIXER, EquipmentKind.TANK})
+
+
+def sensible_heat_outlet_supported(eq) -> bool:
+    """Whether :func:`solve_outlet_state` is a valid model for ``eq``'s outlet.
+
+    True for adiabatic mixing (mixer/tank) and for a heat exchanger that carries a
+    specified heat duty/power (then the energy balance has a driving term and is
+    determinate). False for pressure/work devices (pump, compressor, valve), reaction or
+    phase devices (reactor, separator), and a duty-less heat exchanger — their outlet
+    state depends on inputs the sensible-heat engine does not model.
+    """
+    if eq.kind in SOLVER_ADIABATIC_KINDS:
+        return True
+    if eq.kind is EquipmentKind.HEAT_EXCHANGER:
+        return "duty" in eq.params or "power" in eq.params
+    return False
+
+
+def unsupported_outlet_reason(eq) -> str:
+    """Human-readable reason the sensible-heat solver does not cover ``eq`` (single-outlet)."""
+    k = eq.kind
+    if k in (EquipmentKind.REACTOR, EquipmentKind.SEPARATOR):
+        return (f"{k.value} involves reaction or phase behaviour the sensible-heat solver "
+                "does not model")
+    if k is EquipmentKind.HEAT_EXCHANGER:
+        return ("heat_exchanger outlet temperature needs a specified heat duty; none is "
+                "given, so the sensible-heat solver cannot determine it (refusing rather "
+                "than assuming an adiabatic pass-through)")
+    if k in (EquipmentKind.PUMP, EquipmentKind.COMPRESSOR, EquipmentKind.VALVE):
+        return (f"{k.value} outlet state depends on shaft work / pressure-enthalpy effects "
+                "the sensible-heat solver does not model")
+    return f"{k.value} is not covered by the sensible-heat solver"
+
+
 def solve_outlet_state(
     project: Project,
     eq_id: str,
@@ -329,6 +367,13 @@ def solve_outlet_state(
             f"solver needs exactly one outlet stream, found {len(outlets)}", entity=eq_id
         )
     outlet = outlets[0]
+
+    # Governing-equation guard: a single outlet is not sufficient evidence that the
+    # adiabatic sensible-heat balance applies. Refuse pressure/work devices, reaction or
+    # phase devices, and a duty-less heat exchanger rather than return a misleading
+    # adiabatic pass-through. This protects the model-invoked tool AND the automatic pass.
+    if not sensible_heat_outlet_supported(eq):
+        raise UnsupportedConfigurationError(unsupported_outlet_reason(eq), entity=eq_id)
 
     assumptions: list[str] = [
         "steady state; sensible heat only (no latent heat, reaction, or pressure-enthalpy terms)",
@@ -405,7 +450,10 @@ __all__ = [
     "MassBalanceResult",
     "EnergyBalanceResult",
     "OutletSolution",
+    "SOLVER_ADIABATIC_KINDS",
     "mass_balance_around",
     "energy_balance_around",
     "solve_outlet_state",
+    "sensible_heat_outlet_supported",
+    "unsupported_outlet_reason",
 ]

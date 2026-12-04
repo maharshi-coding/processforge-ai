@@ -15,7 +15,9 @@ import pytest
 
 from processforge.agent import AgentConfig, Orchestrator, Proposal
 from processforge.ai.provider import ModelProvider, ProviderResponse, ToolCall
-from processforge.domain.models import new_project
+from processforge.domain.models import (
+    Equipment, EquipmentKind, Stream, UnitValue, new_project,
+)
 
 
 class _Scripted(ModelProvider):
@@ -272,3 +274,76 @@ def test_http_apply_atomic_and_revision_guard(client):
     assert r3["applied_ok"] is True and r3["persisted"] is True
     got2 = client.get(f"/api/projects/{pid}").json()["project"]
     assert any(e["id"] == "M3" for e in got2["equipment"])
+
+
+def test_agent_apply_requires_base_revision(client):
+    """The reviewed revision is mandatory for approval-based application: an apply
+    request that omits base_revision is rejected, so the stale-proposal guard cannot be
+    bypassed by leaving it out (reproduced bypass: it used to apply with stale=False)."""
+    pid = client.post("/api/projects", json={"name": "req-rev"}).json()["id"]
+    r = client.post(f"/api/projects/{pid}/agent/apply",
+                    json={"proposals": [{"tool": "add_equipment", "arguments": {"id": "M1", "kind": "mixer"}}],
+                          "request": "x"})  # base_revision omitted
+    assert r.status_code == 422  # mandatory field — request refused before any apply
+    got = client.get(f"/api/projects/{pid}").json()["project"]
+    assert got["equipment"] == []  # nothing applied
+
+
+def test_service_agent_apply_rejects_missing_base_revision(service):
+    """Defense in depth: even a direct (non-HTTP) service caller cannot bypass the guard."""
+    from processforge.api.service import ServiceError
+    pid = service.create_project("svc-rev").id
+    with pytest.raises(ServiceError):
+        service.agent_apply(pid, [{"tool": "add_equipment", "arguments": {"id": "M1", "kind": "mixer"}}],
+                            request="x", base_revision=None)
+
+
+# === Equipment-specific solver correctness (allowlist audit) ================
+def _work_device(kind, eid):
+    return [ToolCall("add_equipment", {"id": eid, "kind": kind}),
+            ToolCall("add_stream", {"id": "F1", "source": None, "target": eid,
+                                    "mass_flow": {"value": 2.0, "unit": "kg/s"},
+                                    "temperature": {"value": 20.0, "unit": "degC"},
+                                    "cp": {"value": 4.18, "unit": "kJ/(kg*K)"}}),
+            ToolCall("add_stream", {"id": "P1", "source": eid, "target": None})]
+
+
+@pytest.mark.parametrize("kind,eid,fragment", [
+    ("pump", "PU1", "shaft work"),
+    ("compressor", "CO1", "shaft work"),
+    ("valve", "VA1", "shaft work"),
+    ("heat_exchanger", "HX1", "heat duty"),
+])
+def test_work_and_duty_devices_not_auto_solved(kind, eid, fragment):
+    """A single outlet is not sufficient evidence that the adiabatic mixing equation
+    applies. Pressure/work devices and a duty-less heat exchanger must be reported
+    unsupported, never solved to an adiabatic pass-through (T_out == T_in)."""
+    res = Orchestrator(_Scripted([_work_device(kind, eid)])).plan(
+        f"Pass F1 through {kind} {eid}; set outlet P1.", new_project("solver-kind"))
+    rec = [r for r in res.reconciliations if r["node"] == eid]
+    assert rec and rec[0]["status"] == "unsupported"
+    assert fragment in rec[0]["reason"]
+    assert res.preview_project.stream_by_id("P1").temperature is None  # nothing manufactured
+    assert not any(p.tool == "solve_energy_balance" for p in res.proposals)
+    assert res.preview_validation["completeness"] != "validated"
+
+
+def test_heat_exchanger_with_duty_is_auto_solved():
+    """With a specified heat duty the energy balance IS determinate, so the heat
+    exchanger outlet may be solved — the duty is the input the adiabatic case lacked."""
+    p = new_project("hx-duty")
+    p.add_equipment(Equipment(id="HX1", kind=EquipmentKind.HEAT_EXCHANGER,
+                              params={"duty": UnitValue(value=8360.0, unit="W")}))
+    p.add_stream(Stream(id="F1", source=None, target="HX1",
+                        mass_flow=UnitValue(value=2.0, unit="kg/s"),
+                        temperature=UnitValue(value=20.0, unit="degC"),
+                        cp=UnitValue(value=4180.0, unit="J/(kg*K)")))
+    p.add_stream(Stream(id="P1", source="HX1", target=None))  # unknown outlet
+    res = Orchestrator(_Scripted([])).plan("Heat F1 in HX1 with its duty; set P1.", p)
+    rec = [r for r in res.reconciliations if r["node"] == "HX1"]
+    assert rec and rec[0]["status"] == "corrected"
+    p1 = res.preview_project.stream_by_id("P1")
+    assert p1.temperature is not None
+    # duty 8360 W over m*cp = 2*4180 = 8360 W/K -> +1.0 K -> 21 degC
+    assert p1.temperature.to("degC") == pytest.approx(21.0)
+    assert any(pr.tool == "solve_energy_balance" for pr in res.proposals)
