@@ -205,8 +205,16 @@ def cmd_export(args) -> int:
         print(f"error: {exc}", file=sys.stderr)
         return 1
     if args.out:
-        with open(args.out, "wb" if binary else "w") as fh:
-            fh.write(data)
+        if binary:
+            with open(args.out, "wb") as fh:
+                fh.write(data)
+        else:
+            # UTF-8 + no newline translation: engineering exports can contain non-ASCII
+            # (degree signs, Greek symbols) and the platform default on Windows (cp1252)
+            # would raise or corrupt them. newline="" keeps the CLI file byte-identical
+            # to the HTTP/browser download, which sends the string unchanged.
+            with open(args.out, "w", encoding="utf-8", newline="") as fh:
+                fh.write(data)
         print(f"wrote {args.format} -> {args.out}")
     elif binary:
         print("error: --out is required for pdf output", file=sys.stderr)
