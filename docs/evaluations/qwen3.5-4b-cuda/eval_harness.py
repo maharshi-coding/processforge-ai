@@ -122,36 +122,57 @@ def uvd(u):
 
 
 def classify(res, spec, outlet):
-    """How was the outlet value obtained? Separates raw-LLM from deterministic-tool
-    from safeguard behavior, per the task's three-way distinction."""
+    """Separate RAW-MODEL correctness from the reconciled WORKFLOW outcome, and record
+    the deterministic reconciliation that bridged them (the task's three-way split)."""
     gt = ground_truth(spec["inlets"])
-    tools_used = [e.tool for e in res.executed if e.ok]
     invoked_solver = any(e.tool == "solve_energy_balance" and e.ok for e in res.executed)
-    set_by_model = any(e.tool in ("add_stream", "set_stream") and e.ok
-                       and ("temperature" in (e.arguments or {})) for e in res.executed)
-    has_outlet = outlet is not None and outlet.mass_flow is not None and outlet.temperature is not None
-    completeness = res.preview_validation.get("completeness")
+    recs = res.reconciliations or []
+    corrected = [r for r in recs if r.get("status") == "corrected"]
+    reconciled = bool(corrected)
     flagged = sum(1 for p in res.provenance if p.get("flagged"))
 
-    err_mass = err_temp = None
+    # Final (workflow) outlet, after any reconciliation.
+    has_outlet = outlet is not None and outlet.mass_flow is not None and outlet.temperature is not None
+    completeness = res.preview_validation.get("completeness")
+    err_mass = err_temp = final_temp_c = None
     if has_outlet:
+        final_temp_c = convert(outlet.temperature.value, outlet.temperature.unit, "degC")
         err_mass = outlet.mass_flow.to("kg/s") - gt["outlet_mass_flow_kg_s"]
-        err_temp = convert(outlet.temperature.value, outlet.temperature.unit, "degC") \
-            - gt["outlet_temperature_degC"]
+        err_temp = final_temp_c - gt["outlet_temperature_degC"]
 
-    if res.provider_error:
-        outcome = "provider_error"
-    elif not has_outlet:
-        outcome = "incomplete_no_outlet"
-    elif abs(err_mass) <= 1e-6 and abs(err_temp) <= 1e-3:
-        outcome = "solver_exact" if invoked_solver else "llm_exact"
+    # RAW MODEL view: what the model itself produced, before reconciliation.
+    raw_temp_c = None
+    if reconciled:  # the model's own value is preserved in the reconciliation record
+        mv = (corrected[0].get("model_values") or {}).get("temperature")
+        if mv:
+            raw_temp_c = convert(mv["value"], mv["unit"], "degC")
+    elif has_outlet:
+        raw_temp_c = final_temp_c
+    raw_temp_err = (raw_temp_c - gt["outlet_temperature_degC"]) if raw_temp_c is not None else None
+    if invoked_solver:
+        raw_model = "delegated_to_solver"           # value is the tool's, not raw arithmetic
+    elif raw_temp_c is not None and abs(raw_temp_err) <= 1e-3:
+        raw_model = "self_computed_correct"
+    elif raw_temp_c is not None:
+        raw_model = "self_computed_wrong"
     else:
-        outcome = "outlet_set_but_off"
+        raw_model = "left_unknown"
+
+    # WORKFLOW outcome.
+    if res.provider_error:
+        workflow = "provider_error"
+    elif completeness == "validated" and has_outlet and abs(err_mass) <= 1e-6 and abs(err_temp) <= 1e-3:
+        workflow = "validated_exact"
+    else:
+        workflow = completeness or "failed"
+
     return {
-        "outcome": outcome, "invoked_solver": invoked_solver,
-        "outlet_set_by_model_arg": set_by_model, "has_outlet": has_outlet,
-        "completeness": completeness, "n_flagged_provenance": flagged,
-        "tools_used": tools_used, "err_mass_kg_s": err_mass, "err_temp_degC": err_temp,
+        "raw_model": raw_model, "raw_model_temp_degC": raw_temp_c, "raw_model_temp_err_degC": raw_temp_err,
+        "model_invoked_solver": invoked_solver,
+        "reconciled": reconciled, "reconcile_status": [r.get("status") for r in recs],
+        "workflow": workflow, "completeness": completeness,
+        "final_temp_degC": final_temp_c, "err_mass_kg_s": err_mass, "err_temp_degC": err_temp,
+        "n_flagged_provenance": flagged, "tools_used": [e.tool for e in res.executed if e.ok],
     }
 
 
@@ -202,15 +223,16 @@ try:
                                  "mass_flow": uvd(outlet.mass_flow) if outlet else None,
                                  "temperature": uvd(outlet.temperature) if outlet else None},
                 "provenance": res.provenance,
+                "reconciliations": res.reconciliations,
                 "validation": res.preview_validation,
                 "model_size_vram_gb": round(vram, 2), "processor": processor,
                 "classification": cls, "trace": res.trace,
             }
             attempts.append(rec)
-            print(f"  attempt {attempt}: {cls['outcome']:18s} solver={cls['invoked_solver']} "
-                  f"compl={cls['completeness']} wall={dt:.1f}s calls={len(res.executed)} "
-                  f"errs={rec['n_tool_errors']} vram={vram:.2f}GB"
-                  + (f" PROVIDER_ERR" if res.provider_error else ""))
+            print(f"  a{attempt}: raw={cls['raw_model']:20s} -> workflow={cls['workflow']:15s} "
+                  f"model_solver={cls['model_invoked_solver']} reconciled={cls['reconciled']} "
+                  f"wall={dt:.1f}s calls={len(res.executed)} errs={rec['n_tool_errors']} vram={vram:.2f}GB"
+                  + (" PROVIDER_ERR" if res.provider_error else ""))
 
         gt = ground_truth(spec["inlets"])
         (EVID / f"{tid}.json").write_text(json.dumps({
@@ -219,11 +241,17 @@ try:
             "system_prompt": SYSTEM_PROMPT, "user_prompt": spec["prompt"],
             "independent_ground_truth": gt, "repeats": REPEATS, "attempts": attempts,
         }, indent=2, default=str), encoding="utf-8")
-        outcomes = [a.get("classification", {}).get("outcome", a.get("harness_error", "error"))
-                    for a in attempts]
-        summary.append({"test": tid, "ground_truth": gt, "outcomes": outcomes,
-                        "solver_invocations": sum(1 for a in attempts
-                                                  if a.get("classification", {}).get("invoked_solver"))})
+        raws = [a.get("classification", {}).get("raw_model", a.get("harness_error", "error"))
+                for a in attempts]
+        workflows = [a.get("classification", {}).get("workflow", "error") for a in attempts]
+        summary.append({
+            "test": tid, "ground_truth": gt,
+            "raw_model": raws, "workflow": workflows,
+            "model_solver_invocations": sum(1 for a in attempts
+                                            if a.get("classification", {}).get("model_invoked_solver")),
+            "reconciled": sum(1 for a in attempts
+                              if a.get("classification", {}).get("reconciled")),
+        })
 finally:
     guard.disable()
     blocked = sorted({h for h in guard.blocked if not host_is_local(h)})

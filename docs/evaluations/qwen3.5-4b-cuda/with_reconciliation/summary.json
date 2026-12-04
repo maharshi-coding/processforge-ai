@@ -1,0 +1,85 @@
+{
+  "model": {
+    "name": "qwen3.5:4b-q4_K_M",
+    "details": {
+      "parent_model": "model.gguf",
+      "format": "gguf",
+      "family": "qwen35",
+      "families": [
+        "qwen35"
+      ],
+      "parameter_size": "4.2B",
+      "quantization_level": "Q4_K_M",
+      "runner": "llamacpp"
+    },
+    "num_ctx": 4096,
+    "think": false,
+    "timeout_s": 600.0,
+    "ollama_version": "0.40.19",
+    "platform": "Windows 10 AMD64",
+    "python": "3.11.9"
+  },
+  "blocked_non_local": [
+    "api.openai.com"
+  ],
+  "repeats": 3,
+  "results": [
+    {
+      "test": "test1_adiabatic_mix",
+      "ground_truth": {
+        "outlet_mass_flow_kg_s": 3.0,
+        "outlet_temperature_degC": 40.0
+      },
+      "raw_model": [
+        "self_computed_wrong",
+        "self_computed_wrong",
+        "self_computed_wrong"
+      ],
+      "workflow": [
+        "validated_exact",
+        "validated_exact",
+        "validated_exact"
+      ],
+      "model_solver_invocations": 0,
+      "reconciled": 3
+    },
+    {
+      "test": "test2_unknown_outlet",
+      "ground_truth": {
+        "outlet_mass_flow_kg_s": 3.25,
+        "outlet_temperature_degC": 42.52307692307692
+      },
+      "raw_model": [
+        "delegated_to_solver",
+        "delegated_to_solver",
+        "delegated_to_solver"
+      ],
+      "workflow": [
+        "validated_exact",
+        "validated_exact",
+        "validated_exact"
+      ],
+      "model_solver_invocations": 3,
+      "reconciled": 0
+    },
+    {
+      "test": "test3_three_inlet_mix",
+      "ground_truth": {
+        "outlet_mass_flow_kg_s": 4.800000000000001,
+        "outlet_temperature_degC": 42.9375
+      },
+      "raw_model": [
+        "delegated_to_solver",
+        "delegated_to_solver",
+        "delegated_to_solver"
+      ],
+      "workflow": [
+        "validated_exact",
+        "validated_exact",
+        "validated_exact"
+      ],
+      "model_solver_invocations": 3,
+      "reconciled": 0
+    }
+  ]
+}
