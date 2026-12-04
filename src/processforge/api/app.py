@@ -53,6 +53,7 @@ def _serialize_agent(result: AgentResult) -> dict:
         "preview_validation": result.preview_validation,
         "provenance": result.provenance,
         "base_revision": result.base_revision,
+        "provider_error": result.provider_error,
         "trace": result.trace,
     }
 

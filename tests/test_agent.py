@@ -94,6 +94,39 @@ def test_agent_passes_generation_bound():
     assert prov.seen_max_tokens == [321]  # the orchestrator always bounds generation
 
 
+class _FlakyProvider(ModelProvider):
+    """Succeeds once (a tool call), then raises — like a model server erroring mid-plan."""
+
+    name = "flaky"
+
+    def __init__(self):
+        self.calls = 0
+
+    def availability(self):
+        return True, "fake"
+
+    def generate(self, messages, tools=None, *, temperature=0.0, max_tokens=None):
+        self.calls += 1
+        if self.calls == 1:
+            return ProviderResponse(provider=self.name, model="flaky-1",
+                                    tool_calls=[ToolCall("get_project", {})])
+        raise RuntimeError("500 Internal Server Error from model server")
+
+
+def test_agent_survives_provider_error_midplan():
+    # Regression: a provider/model-server failure (e.g. Ollama 500 with nemotron_h) must
+    # not crash the whole plan. plan() returns gracefully with the error recorded and a
+    # usable partial review; nothing is persisted (ephemeral), so it stays safe.
+    prov = _FlakyProvider()
+    res = Orchestrator(prov).plan("go", new_project("b"))
+    assert res.provider_error is not None
+    assert "500" in res.provider_error
+    assert any("provider_error" in entry for entry in res.trace)
+    # the first-step tool call still executed and the preview/validation are present
+    assert any(e.tool == "get_project" for e in res.executed)
+    assert "completeness" in res.preview_validation
+
+
 class _ScriptedProvider(ModelProvider):
     """Yields a fixed list of tool-call batches, then a final text turn."""
 

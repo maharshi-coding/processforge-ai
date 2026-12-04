@@ -89,6 +89,9 @@ class AgentResult:
     # Project revision the review (proposals + provenance) was computed against. The
     # apply gate uses it to refuse replaying an approved review onto a changed project.
     base_revision: int = 0
+    # Set when the provider call raised (e.g. the model server erroring mid-plan). The
+    # plan stops gracefully and returns what it had rather than crashing the request.
+    provider_error: Optional[str] = None
 
 
 class Orchestrator:
@@ -110,17 +113,26 @@ class Orchestrator:
         total_calls = 0
         steps = 0
         final_text = ""
+        provider_error: Optional[str] = None
         model = getattr(self.provider, "model", self.provider.name)
         is_lm = True
 
         for step in range(self.config.max_steps):
             steps += 1
-            resp = self.provider.generate(
-                messages,
-                specs,
-                temperature=self.config.temperature,
-                max_tokens=self.config.max_tokens,
-            )
+            try:
+                resp = self.provider.generate(
+                    messages,
+                    specs,
+                    temperature=self.config.temperature,
+                    max_tokens=self.config.max_tokens,
+                )
+            except Exception as exc:  # provider/model-server failure mid-plan
+                # Fail safe: record it and stop with whatever was already proposed,
+                # instead of crashing the whole request. Nothing has been persisted
+                # (plan() is ephemeral), so a partial review is still safe to show.
+                provider_error = f"{type(exc).__name__}: {exc}"
+                trace.append({"step": step, "provider_error": provider_error})
+                break
             model = resp.model or model
             is_lm = resp.is_language_model
             trace.append({
@@ -175,6 +187,7 @@ class Orchestrator:
             trace=trace,
             provenance=provenance.to_list(),
             base_revision=base_revision,
+            provider_error=provider_error,
         )
 
     def apply(
