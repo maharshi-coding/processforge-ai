@@ -91,7 +91,7 @@ def _role_of(source: SourceRef) -> str:
     """Classify a source reference into a document role for cross-checking."""
     if source.method.startswith("dxf"):
         return "drawing"
-    if source.method == "xlsx_row":
+    if source.method in ("xlsx_row", "csv_row"):
         head = source.detail.split(";", 1)[0].strip()
         if head.startswith("register="):
             return head.split("=", 1)[1].strip()

@@ -16,7 +16,9 @@ from .base import (
     ImportResult,
     sha256_of,
 )
+from .csv_importer import import_csv
 from .dxf_importer import import_dxf
+from .pdf_importer import import_pdf
 from .xlsx_importer import import_xlsx
 
 # Extension → importer. XLSM is routed to the XLSX importer (macros never loaded).
@@ -24,6 +26,8 @@ _DISPATCH = {
     ".dxf": import_dxf,
     ".xlsx": import_xlsx,
     ".xlsm": import_xlsx,
+    ".csv": import_csv,
+    ".pdf": import_pdf,
 }
 
 
@@ -56,6 +60,8 @@ __all__ = [
     "import_document",
     "import_dxf",
     "import_xlsx",
+    "import_csv",
+    "import_pdf",
     "supported_extensions",
     "DocumentImportError",
     "ImportLimits",

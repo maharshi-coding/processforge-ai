@@ -86,4 +86,41 @@ def build_sample_registers(path: str | Path) -> Path:
     return path
 
 
-__all__ = ["build_sample_pid", "build_sample_registers"]
+def build_sample_equipment_csv(path: str | Path) -> Path:
+    """Write a synthetic equipment-list CSV to ``path``."""
+    import csv
+
+    rows = [
+        ["Tag No", "Description", "Type", "Service"],
+        ["P-101A", "Crude Feed Pump", "Pump", "Crude feed"],
+        ["V-201", "Surge Drum", "Vessel", "Feed surge"],
+    ]
+    p = Path(path)
+    with p.open("w", newline="", encoding="utf-8") as fh:
+        csv.writer(fh).writerows(rows)
+    return p
+
+
+def build_sample_tag_pdf(path: str | Path) -> Path:
+    """Write a synthetic machine-readable PDF (page 1 has tags, page 2 is blank)."""
+    from reportlab.pdfgen import canvas
+
+    p = Path(path)
+    c = canvas.Canvas(str(p))
+    c.setFont("Helvetica", 12)
+    c.drawString(72, 760, "Equipment and Instrument List")
+    c.drawString(72, 740, "P-101A  Crude Feed Pump")
+    c.drawString(72, 720, "FT-100  Flow Transmitter")
+    c.drawString(72, 700, 'Line 6"-CS-1001  from V-201 to P-101A')
+    c.showPage()   # finalize page 1 (with text)
+    c.showPage()   # a second page with no text (exercises the scanned/empty path)
+    c.save()
+    return p
+
+
+__all__ = [
+    "build_sample_pid",
+    "build_sample_registers",
+    "build_sample_equipment_csv",
+    "build_sample_tag_pdf",
+]

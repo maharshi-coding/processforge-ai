@@ -35,80 +35,9 @@ from .base import (
     sha256_of,
 )
 
-# Register kind → (default entity type, header keywords that identify the kind).
-# Ordered: the first kind whose keywords score highest wins.
-_REGISTERS: list[tuple[str, EntityType, set[str]]] = [
-    ("line_list", EntityType.PIPELINE, {"line", "line no", "line number", "pipe", "from", "to"}),
-    ("instrument_index", EntityType.INSTRUMENT, {"instrument", "loop", "loop no", "measured"}),
-    ("motor_list", EntityType.MOTOR, {"motor", "kw", "hp", "rpm", "driven"}),
-    ("cable_list", EntityType.CABLE, {"cable", "cores", "conductor", "feeder"}),
-    ("valve_list", EntityType.VALVE, {"valve", "valve tag", "actuator"}),
-    ("equipment_list", EntityType.EQUIPMENT, {"equipment", "tag", "service", "item"}),
-]
-
-# Keywords for the column that holds the row identifier, best match first.
-_TAG_HEADER_KEYWORDS = [
-    "tag no", "tag number", "tag", "line no", "line number", "line",
-    "instrument", "motor no", "motor", "cable no", "cable", "valve tag",
-    "valve no", "item no", "item", "equipment no", "equipment", "number", "no",
-]
-
-# Row "type" column values → a refined entity type (equipment lists only).
-_TYPE_KEYWORDS: list[tuple[str, EntityType]] = [
-    ("pump", EntityType.PUMP),
-    ("tank", EntityType.TANK),
-    ("vessel", EntityType.VESSEL),
-    ("drum", EntityType.VESSEL),
-    ("column", EntityType.VESSEL),
-    ("exchanger", EntityType.HEAT_EXCHANGER),
-    ("cooler", EntityType.HEAT_EXCHANGER),
-    ("heater", EntityType.HEAT_EXCHANGER),
-    ("compressor", EntityType.COMPRESSOR),
-    ("valve", EntityType.VALVE),
-    ("motor", EntityType.MOTOR),
-]
-
-
-def _norm(v: object) -> str:
-    return str(v).strip().casefold() if v is not None else ""
-
-
-def _classify_register(headers: list[str]) -> tuple[str, EntityType]:
-    hset = {_norm(h) for h in headers if _norm(h)}
-    joined = " ".join(hset)
-    best_kind, best_type, best_score = "unknown", EntityType.UNKNOWN, 0
-    for kind, etype, keywords in _REGISTERS:
-        score = sum(1 for kw in keywords if kw in hset or kw in joined)
-        if score > best_score:
-            best_kind, best_type, best_score = kind, etype, score
-    return best_kind, best_type
-
-
-def _find_tag_column(headers: dict[str, str]) -> str | None:
-    """Return the column letter whose header best matches a tag/identifier."""
-    norm = {col: _norm(h) for col, h in headers.items()}
-    for kw in _TAG_HEADER_KEYWORDS:
-        for col, h in norm.items():
-            if h == kw:
-                return col
-    for kw in _TAG_HEADER_KEYWORDS:
-        for col, h in norm.items():
-            if kw in h:
-                return col
-    return None
-
-
-def _refine_type(default_type: EntityType, headers: dict[str, str],
-                 row: dict[str, object]) -> EntityType:
-    if default_type is not EntityType.EQUIPMENT:
-        return default_type
-    for col, h in headers.items():
-        if "type" in _norm(h) or "service" in _norm(h):
-            val = _norm(row.get(col))
-            for kw, etype in _TYPE_KEYWORDS:
-                if kw in val:
-                    return etype
-    return default_type
+# Register classification (kind, identifier column, row-type refinement) is shared
+# with the CSV importer — see importers/registers.py.
+from .registers import classify_register, find_tag_column, refine_type  # noqa: E402
 
 
 def import_xlsx(
@@ -186,8 +115,8 @@ def import_xlsx(
                         row_values[c.column_letter] = val
 
                 if ws.title not in sheet_info:
-                    kind, default_type = _classify_register(list(headers.values()))
-                    tag_col = _find_tag_column(headers)
+                    kind, default_type = classify_register(list(headers.values()))
+                    tag_col = find_tag_column(headers)
                     sheet_info[ws.title] = {"kind": kind, "type": default_type,
                                             "tag_col": tag_col, "header_row": header_row_idx,
                                             "headers": dict(headers)}
@@ -198,7 +127,7 @@ def import_xlsx(
                 tag = str(tag_raw).strip() if tag_raw is not None else ""
                 is_formula_tag = isinstance(tag_raw, str) and tag_raw.startswith("=")
                 attributes = {headers.get(col, col): v for col, v in row_values.items()}
-                etype = _refine_type(info["type"], info["headers"], row_values)
+                etype = refine_type(info["type"], info["headers"], row_values)
 
                 ambiguous = (not tag) or is_formula_tag
                 tag_cell = f"{tag_col}{r_idx}" if tag_col else ""

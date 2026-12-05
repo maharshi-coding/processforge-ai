@@ -43,6 +43,8 @@ import  ->  link / canonicalize  ->  query + consistency  ->  edit  ->  change s
 | DXF    | yes  | yes (duplicate block / attributes) | ezdxf (MIT) | entity handles preserved as provenance |
 | XLSX   | yes  | yes (append register row) | openpyxl (MIT) | styles/formulas preserved; charts/images may not round-trip |
 | XLSM   | yes (values/formulas) | — | openpyxl | **macros are never loaded or executed** |
+| CSV    | yes (one register table) | — | stdlib | classified like an XLSX register |
+| PDF    | yes (machine-readable text tags, with page refs) | — | pypdf (BSD-3) | **no diagram understanding**; scanned/graphical pages reported, not read |
 
 These are installed via the optional extra: `pip install -e ".[ingest]"`.
 
@@ -50,8 +52,9 @@ These are installed via the optional extra: `pip install -e ".[ingest]"`.
 
 - **DWG** — not supported natively. Convert to DXF with an external tool first.
   ProcessForge does not claim native DWG editing.
-- **PDF / CSV** — importers are not implemented yet (the model and dispatcher are
-  ready for them).
+- **PDF diagrams / scanned PDFs** — only machine-readable *text* is extracted; a
+  PDF's graphical P&ID content is not interpreted, and pages with no extractable
+  text are reported as unsupported rather than read.
 - **Drawing topology** — raw geometry (lines, polylines) is counted, not yet
   interpreted as process connections. A duplicated symbol is placed but **not**
   auto-connected; connections are flagged for engineer review.
@@ -132,22 +135,39 @@ Run the tests for this layer:
   (symbol libraries, redline SVG previews, register cell edits) are future work.
 - Import formats are DXF and XLSX; DWG/PDF/CSV are not implemented.
 
+## Visual change review
+
+Before approval, a pending change set is previewed faithfully by **replaying its
+operations on throwaway copies** (never the source): a DXF redline with three
+views — original, proposed, and changes (added entities highlighted) rendered to
+SVG with ezdxf's vector backend — and an XLSX **cell diff** (added rows, modified
+cells, deleted values) against the original. The preview shows the real pending
+modifications, not the model's description. Highlight colour is disclosed as a
+visualization annotation, and per-entity SVG↔handle linking is reported as not
+provided rather than faked (`docintel.preview`).
+
 ## API & web workspace
 
-The layer is exposed over the local HTTP API and a **Documents** workspace in the
-web UI. A *doc-project* is a workspace directory holding the uploaded documents;
-the model is rebuilt from disk per request and the agent's proposed change set
-round-trips through the client (carrying its content-hash preconditions).
+A *doc-project* is a workspace directory holding the uploaded documents; the model
+is rebuilt from disk per request. **Approval integrity:** a proposed change set is
+stored server-side under a server-generated `proposal_id`; the client only ever
+receives the id and applies **by id**. The operations and content-hash
+preconditions never round-trip through the browser, so a tampered payload cannot
+bypass approval. Apply loads the authoritative server copy, re-verifies the source
+hashes (stale → reject), applies atomically, and consumes the proposal (no replay).
 
-Endpoints (under `/api/doc-projects`): create / list, `POST .../documents`
-(base64 upload), `GET .../{id}` (overview + counts + consistency), `.../entities`,
-`.../consistency`, `POST .../agent/plan` (proposal only), and
-`POST .../agent/apply` (gated on `confirm`, atomic, stale-guarded).
+Endpoints (under `/api/doc-projects`): create / list, `POST .../documents` (base64
+upload), `GET .../{id}` (overview + counts + consistency), `.../entities`,
+`.../consistency`, `POST .../agent/plan` and `POST .../proposals` (both return a
+stored `proposal_id`), `GET .../proposals/{id}/preview`, and
+`POST .../proposals/{id}/apply` (gated on `confirm`, atomic, stale-guarded,
+single-use).
 
 In the browser (`processforge serve` → http://127.0.0.1:8765 → **Documents**):
-create a project, upload DXF/XLSX, review documents/consistency, ask the local AI
-to propose a change, and approve-and-apply it. Uploads are size-capped and
-macro-free, written through the workspace jail.
+create a project, upload DXF/XLSX/CSV/PDF, review documents/consistency, propose a
+change (a deterministic standby-pump action or the local AI), review the drawing
+redline + register diff + missing information, and approve-and-apply. Uploads are
+size-capped and macro-free, written through the workspace jail.
 
 ## AI agent
 

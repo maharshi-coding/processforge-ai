@@ -38,12 +38,14 @@ dependencies = [
 ingest = [
   "ezdxf>=1.1,<2",          # MIT  (DXF read/write)
   "openpyxl>=3.1,<4",       # MIT  (XLSX read/write; et-xmlfile MIT)
+  "pypdf>=4,<6",            # BSD-3-Clause  (machine-readable PDF text extraction)
 ]
 dev = [
   "pytest>=8.0",            # MIT
   "pytest-cov>=5.0",        # MIT
   "ezdxf>=1.1,<2",          # MIT  (import tests)
   "openpyxl>=3.1,<4",       # MIT  (import tests)
+  "pypdf>=4,<6",            # BSD-3-Clause  (PDF import tests)
 ]
 
 [project.scripts]
