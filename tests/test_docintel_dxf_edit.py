@@ -8,7 +8,7 @@ from processforge.docintel.editing import DrawingEditError, duplicate_block_refe
 from processforge.docintel.importers import import_document
 from processforge.docintel.model import EntityType
 
-from _docintel_sample import build_sample_pid
+from processforge.docintel.samples import build_sample_pid
 
 
 def _tag(result, tag):

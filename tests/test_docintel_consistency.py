@@ -16,7 +16,7 @@ from processforge.docintel.model import (
 )
 from processforge.validation.findings import CheckStatus, Completeness, Severity
 
-from _docintel_sample import build_sample_pid, build_sample_registers
+from processforge.docintel.samples import build_sample_pid, build_sample_registers
 
 
 # -- small constructors for targeted scenarios ---------------------------------

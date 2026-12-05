@@ -16,7 +16,7 @@ from processforge.docintel.importers import import_document
 from processforge.docintel.link import build_linked_model
 from processforge.docintel.model import EntityType
 
-from _docintel_sample import build_sample_pid, build_sample_registers
+from processforge.docintel.samples import build_sample_pid, build_sample_registers
 
 
 def _tag(result, tag):

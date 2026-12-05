@@ -21,7 +21,7 @@ from processforge.docintel.importers import (
 )
 from processforge.docintel.tags import classify_tag
 
-from _docintel_sample import build_sample_pid, build_sample_registers
+from processforge.docintel.samples import build_sample_pid, build_sample_registers
 
 
 def _by_tag(result, tag):

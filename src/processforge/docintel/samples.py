@@ -1,10 +1,14 @@
-"""Synthetic engineering-document fixtures for docintel tests.
+"""Synthetic example-project generators (original, reproducible).
 
-Everything here is original, generated programmatically — a tiny P&ID-style DXF
-and a matching set of registers (equipment / motor / line) — so tests are
-reproducible and no proprietary drawing is ever vendored. The sample intentionally
-contains a pump P-101A, a vessel V-201, an instrument FT-100, a line 6"-CS-1001, a
-title block carrying a revision, and uninterpreted geometry.
+These build a tiny, self-contained engineering project — a P&ID-style DXF and a
+matching set of registers (equipment / motor / line) — used by the tests and the
+standby-pump demo. Everything is generated programmatically so nothing proprietary
+is ever vendored. Requires the ``ingest`` extra (ezdxf, openpyxl); the imports are
+lazy so importing this module without it is harmless.
+
+The sample intentionally contains a duty pump ``P-101A``, a vessel ``V-201``, an
+instrument ``FT-100``, a line ``6"-CS-1001``, a title block carrying a revision,
+and some uninterpreted geometry.
 """
 
 from __future__ import annotations

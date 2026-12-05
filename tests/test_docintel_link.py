@@ -13,7 +13,7 @@ from processforge.docintel.link import (
 from processforge.docintel.model import EngineeringEntity, SourceRef
 from processforge.docintel.query import ModelQuery
 
-from _docintel_sample import build_sample_pid, build_sample_registers
+from processforge.docintel.samples import build_sample_pid, build_sample_registers
 
 
 def _linked(workspace):
