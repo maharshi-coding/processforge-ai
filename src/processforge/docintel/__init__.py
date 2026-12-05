@@ -13,6 +13,12 @@ not invent engineering identities.
 
 from __future__ import annotations
 
+from .link import (
+    build_linked_model,
+    build_model,
+    canonicalize,
+    infer_relationships,
+)
 from .model import (
     DocumentKind,
     EngineeringEntity,
@@ -23,6 +29,7 @@ from .model import (
     SourceRef,
     ValueStatus,
 )
+from .query import ModelQuery
 
 __all__ = [
     "DocumentKind",
@@ -33,4 +40,9 @@ __all__ = [
     "EngineeringEntity",
     "Relationship",
     "EngineeringModel",
+    "build_model",
+    "canonicalize",
+    "infer_relationships",
+    "build_linked_model",
+    "ModelQuery",
 ]
