@@ -504,6 +504,159 @@ views.status = async () => {
   c.append(checks);
 };
 
+// ---- documents (cross-document intelligence) -------------------------------
+const docState = { id: null, overview: null, plan: null };
+
+function fileToBase64(file) {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onerror = () => reject(new Error("cannot read file"));
+    r.onload = () => { const s = String(r.result); resolve(s.substring(s.indexOf(",") + 1)); };
+    r.readAsDataURL(file);
+  });
+}
+
+async function openDocProject(pid) {
+  docState.id = pid; docState.plan = null;
+  docState.overview = await api(`/api/doc-projects/${pid}`);
+}
+
+views.documents = async () => {
+  const c = $("#content"); c.innerHTML = "";
+  c.append(el(`<div><h1>Documents</h1><p class="sub">Import P&amp;ID drawings (DXF) and registers (XLSX); query them, check cross-document consistency, and let the local AI propose coordinated changes for your approval. Files stay on this machine.</p></div>`));
+
+  const create = el(`<div class="card"><h2>New document project</h2>
+    <div class="row"><div><label>Name</label><input id="dp-name" placeholder="e.g. Unit 100 package"/></div></div>
+    <div class="btn-row"><button class="btn" id="dp-create">Create</button></div></div>`);
+  c.append(create);
+  create.querySelector("#dp-create").onclick = async () => {
+    const name = create.querySelector("#dp-name").value.trim();
+    if (!name) return toast("Name required");
+    try { const p = await api("/api/doc-projects", { method: "POST", body: { name } });
+      await openDocProject(p.id); go("documents"); toast("Created " + p.id); }
+    catch (e) { toast(e.message); }
+  };
+
+  if (!docState.id) {
+    const list = el(`<div class="card"><h2>Document projects</h2><div class="list" id="dp-list"></div></div>`);
+    c.append(list);
+    const lst = list.querySelector("#dp-list");
+    let projects = [];
+    try { projects = (await api("/api/doc-projects")).doc_projects; } catch (e) { toast(e.message); }
+    if (!projects.length) lst.append(el(`<div class="empty">No document projects yet. Create one above.</div>`));
+    for (const p of projects) {
+      const row = el(`<div class="list-item"><div><b>${esc(p.name)}</b> <span class="mono" style="color:var(--muted)">${esc(p.id)}</span></div>
+        <div class="btn-row"><button class="btn secondary">Open</button></div></div>`);
+      row.querySelector("button").onclick = async () => { try { await openDocProject(p.id); go("documents"); } catch (e) { toast(e.message); } };
+      lst.append(row);
+    }
+    return;
+  }
+
+  await renderDocDetail(c);
+};
+
+async function renderDocDetail(c) {
+  const ov = docState.overview;
+  const head = el(`<div class="card"><div class="row" style="justify-content:space-between">
+    <div><h2 style="margin:0">${esc(ov.name)}</h2><span class="mono" style="color:var(--muted)">${esc(ov.id)}</span></div>
+    <div class="btn-row"><button class="btn secondary" id="dp-back">← All projects</button></div></div></div>`);
+  c.append(head);
+  head.querySelector("#dp-back").onclick = () => { docState.id = null; docState.overview = null; docState.plan = null; go("documents"); };
+
+  // Upload
+  const up = el(`<div class="card"><h2>Add document</h2>
+    <p class="sub">Supported: DXF drawings, XLSX registers. Macros are never executed; charts/images may not round-trip.</p>
+    <div class="btn-row"><input type="file" id="dp-file" accept=".dxf,.xlsx,.xlsm"/><button class="btn" id="dp-upload">Upload</button></div></div>`);
+  c.append(up);
+  up.querySelector("#dp-upload").onclick = async () => {
+    const f = up.querySelector("#dp-file").files[0];
+    if (!f) return toast("Choose a file first");
+    try {
+      const content_base64 = await fileToBase64(f);
+      const r = await api(`/api/doc-projects/${docState.id}/documents`, { method: "POST", body: { filename: f.name, content_base64 } });
+      toast(`Imported ${r.filename}: ${r.entities} entities`);
+      await openDocProject(docState.id); go("documents");
+    } catch (e) { toast(e.message); }
+  };
+
+  // Documents + counts
+  const docsCard = el(`<div class="card"><h2>Documents</h2><div class="list" id="dp-docs"></div>
+    <div class="kv" id="dp-counts" style="margin-top:12px"></div></div>`);
+  c.append(docsCard);
+  const dl = docsCard.querySelector("#dp-docs");
+  if (!ov.documents.length) dl.append(el(`<div class="empty">No documents yet — upload a DXF or XLSX above.</div>`));
+  for (const d of ov.documents) {
+    dl.append(el(`<div class="finding info"><div class="title">${esc(d.filename)} <span class="mono" style="color:var(--muted)">${esc(d.kind)}${d.revision?(" · rev "+esc(d.revision)):""}</span></div>${d.unsupported && d.unsupported.length?`<div class="expl">${esc(d.unsupported.join("; "))}</div>`:""}</div>`));
+  }
+  const k = docsCard.querySelector("#dp-counts");
+  for (const [label, val] of Object.entries(ov.counts))
+    k.append(el(`<span class="k">${esc(label)}</span><span>${esc(val)}</span>`));
+
+  // Consistency
+  const cons = ov.consistency;
+  const cc = el(`<div class="card"><h2>Cross-document consistency</h2>
+    <p class="sub">Status: <b>${esc(String(cons.completeness).toUpperCase())}</b> — ${cons.counts.error||0} error, ${cons.counts.warning||0} warning, ${cons.counts.info||0} info</p>
+    <div class="list" id="dp-cons"></div></div>`);
+  c.append(cc);
+  const cl = cc.querySelector("#dp-cons");
+  if (!cons.findings.length) cl.append(el(`<div class="empty">No inconsistencies found among the executed checks.</div>`));
+  for (const f of cons.findings)
+    cl.append(el(`<div class="finding ${f.severity==="error"?"error":(f.severity==="warning"?"warning":"info")}"><div class="title">${esc(f.title)}</div><div class="expl mono">${esc(f.check)}${f.entities&&f.entities.length?(" · "+esc(f.entities.join(", "))):""}</div></div>`));
+
+  // Assistant
+  const asst = el(`<div class="card"><h2>AI assistant</h2>
+    <p class="sub">Ask the local model to propose a coordinated change. It proposes only — nothing is written until you approve.</p>
+    <textarea id="dp-req" rows="2" placeholder="e.g. Add a standby pump P-101B alongside P-101A"></textarea>
+    <div class="btn-row"><button class="btn" id="dp-plan">Plan</button></div>
+    <div id="dp-proposal"></div></div>`);
+  c.append(asst);
+  asst.querySelector("#dp-plan").onclick = async () => {
+    const request = asst.querySelector("#dp-req").value.trim();
+    if (!request) return toast("Enter a request");
+    const out = asst.querySelector("#dp-proposal"); out.innerHTML = `<div class="sub">Planning…</div>`;
+    try {
+      docState.plan = await api(`/api/doc-projects/${docState.id}/agent/plan`, { method: "POST", body: { request } });
+      renderDocProposal(out, docState.plan);
+    } catch (e) { out.innerHTML = ""; toast(e.message); }
+  };
+  if (docState.plan) renderDocProposal(asst.querySelector("#dp-proposal"), docState.plan);
+}
+
+function renderDocProposal(out, plan) {
+  out.innerHTML = "";
+  if (plan.provider_error) { out.append(el(`<div class="finding error"><div class="title">Model error</div><div class="expl">${esc(plan.provider_error)}</div></div>`)); return; }
+  const cs = plan.change_set;
+  if (!cs) {
+    out.append(el(`<div class="finding warning"><div class="title">No change proposed</div><div class="expl">${esc(plan.final_text || "The agent did not propose a change set.")}</div></div>`));
+    return;
+  }
+  const ops = (cs.operations || []).map(o => `<li><span class="mono">${esc(o.kind)}</span> → ${esc(o.output_relpath)} <span style="color:var(--muted)">${esc(o.description||"")}</span></li>`).join("");
+  const assume = (cs.assumptions || []).map(a => `<li>${esc(a)}</li>`).join("");
+  const missing = (plan.missing_inputs || cs.missing_inputs || []).map(m => `<li>${esc(m)}</li>`).join("");
+  const card = el(`<div class="finding info" style="margin-top:12px">
+    <div class="title">Proposed: ${esc(cs.title)} <span class="mono" style="color:var(--muted)">review required</span></div>
+    <div class="expl"><b>Operations</b><ul>${ops}</ul>
+      ${assume?`<b>Assumptions</b><ul>${assume}</ul>`:""}
+      ${missing?`<b>Missing information (not invented)</b><ul>${missing}</ul>`:""}</div>
+    <div class="btn-row"><button class="btn" id="dp-apply">Approve &amp; apply</button></div>
+    <div id="dp-apply-out"></div></div>`);
+  out.append(card);
+  card.querySelector("#dp-apply").onclick = async () => {
+    const o = card.querySelector("#dp-apply-out");
+    try {
+      const r = await api(`/api/doc-projects/${docState.id}/agent/apply`, { method: "POST", body: { change_set: cs, confirm: true } });
+      if (!r.applied_ok) {
+        o.innerHTML = `<div class="finding error"><div class="title">Not applied${r.stale?" — stale":""}</div><div class="expl">${esc(r.message||"nothing was written")}</div></div>`;
+        toast("Apply failed — nothing written"); return;
+      }
+      o.innerHTML = `<div class="finding info"><div class="title">Applied — ${r.outputs.length} document(s) written</div><div class="expl mono">${esc((r.outputs||[]).join(", "))}</div></div>`;
+      toast("Applied — revision files written");
+      await openDocProject(docState.id);
+    } catch (e) { toast(e.message); }
+  };
+}
+
 // ---- router ----------------------------------------------------------------
 function go(view) {
   state.view = view;

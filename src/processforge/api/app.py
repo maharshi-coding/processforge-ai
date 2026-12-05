@@ -17,6 +17,7 @@ from pydantic import BaseModel
 
 from .. import __version__
 from ..agent.orchestrator import AgentResult
+from .doc_service import DocumentService
 from .service import ProcessForgeService, ServiceError
 
 
@@ -41,6 +42,24 @@ class AgentApplyReq(BaseModel):
 
 class ImportProjectReq(BaseModel):
     content: str
+
+
+class DocProjectReq(BaseModel):
+    name: str
+
+
+class AddDocumentReq(BaseModel):
+    filename: str
+    content_base64: str
+
+
+class DocAgentPlanReq(BaseModel):
+    request: str
+
+
+class DocAgentApplyReq(BaseModel):
+    change_set: dict
+    confirm: bool = False
 
 
 def _serialize_agent(result: AgentResult) -> dict:
@@ -180,6 +199,41 @@ def create_app(service: Optional[ProcessForgeService] = None) -> FastAPI:
         return _guard(lambda: service.agent_apply(
             project_id, req.proposals, request=req.request, approved=req.approved,
             base_revision=req.base_revision))
+
+    # -- document intelligence -------------------------------------------
+    doc_service = DocumentService(settings=service.settings)
+
+    @app.get("/api/doc-projects")
+    def list_doc_projects() -> dict:
+        return {"doc_projects": doc_service.list()}
+
+    @app.post("/api/doc-projects")
+    def create_doc_project(req: DocProjectReq) -> dict:
+        return _guard(lambda: doc_service.create(req.name))
+
+    @app.get("/api/doc-projects/{pid}")
+    def doc_overview(pid: str) -> dict:
+        return _guard(lambda: doc_service.overview(pid))
+
+    @app.post("/api/doc-projects/{pid}/documents")
+    def add_document(pid: str, req: AddDocumentReq) -> dict:
+        return _guard(lambda: doc_service.add_document(pid, req.filename, req.content_base64))
+
+    @app.get("/api/doc-projects/{pid}/entities")
+    def doc_entities(pid: str, type: Optional[str] = None, tag: Optional[str] = None) -> dict:
+        return _guard(lambda: doc_service.entities(pid, entity_type=type, tag=tag))
+
+    @app.get("/api/doc-projects/{pid}/consistency")
+    def doc_consistency(pid: str) -> dict:
+        return _guard(lambda: doc_service.consistency(pid))
+
+    @app.post("/api/doc-projects/{pid}/agent/plan")
+    def doc_agent_plan(pid: str, req: DocAgentPlanReq) -> dict:
+        return _guard(lambda: doc_service.agent_plan(pid, req.request))
+
+    @app.post("/api/doc-projects/{pid}/agent/apply")
+    def doc_agent_apply(pid: str, req: DocAgentApplyReq) -> dict:
+        return _guard(lambda: doc_service.agent_apply(pid, req.change_set, req.confirm))
 
     # Static UI (served last so /api/* routes win).
     web = _web_dir()
