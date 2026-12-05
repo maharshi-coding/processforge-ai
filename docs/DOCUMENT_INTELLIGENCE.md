@@ -130,7 +130,24 @@ Run the tests for this layer:
 - No DWG, PDF, or CSV import yet; no drawing-topology interpretation.
 - Edits cover duplicate-block (DXF) and append-row (XLSX); broader operations
   (symbol libraries, redline SVG previews, register cell edits) are future work.
-- No API/UI surface for this layer yet.
+- Import formats are DXF and XLSX; DWG/PDF/CSV are not implemented.
+
+## API & web workspace
+
+The layer is exposed over the local HTTP API and a **Documents** workspace in the
+web UI. A *doc-project* is a workspace directory holding the uploaded documents;
+the model is rebuilt from disk per request and the agent's proposed change set
+round-trips through the client (carrying its content-hash preconditions).
+
+Endpoints (under `/api/doc-projects`): create / list, `POST .../documents`
+(base64 upload), `GET .../{id}` (overview + counts + consistency), `.../entities`,
+`.../consistency`, `POST .../agent/plan` (proposal only), and
+`POST .../agent/apply` (gated on `confirm`, atomic, stale-guarded).
+
+In the browser (`processforge serve` → http://127.0.0.1:8765 → **Documents**):
+create a project, upload DXF/XLSX, review documents/consistency, ask the local AI
+to propose a change, and approve-and-apply it. Uploads are size-capped and
+macro-free, written through the workspace jail.
 
 ## AI agent
 
