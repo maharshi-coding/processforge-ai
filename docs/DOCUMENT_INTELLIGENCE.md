@@ -130,7 +130,24 @@ Run the tests for this layer:
 - No DWG, PDF, or CSV import yet; no drawing-topology interpretation.
 - Edits cover duplicate-block (DXF) and append-row (XLSX); broader operations
   (symbol libraries, redline SVG previews, register cell edits) are future work.
-- The AI agent is not yet wired to these tools — the slice above is deterministic.
-  Agent integration (document-aware typed tools on the existing orchestrator) is
-  the next milestone.
 - No API/UI surface for this layer yet.
+
+## AI agent
+
+`processforge.docintel.agent` wires these deterministic tools to the local model
+(reusing the process-engineering agent's provider and tool abstractions). A
+`DocumentAgent` plans over a `DocumentSession` through read-only query tools and a
+`propose_add_standby_pump` tool that assembles a change set **as a proposal** —
+nothing on disk changes during planning. `DocumentAgent.apply(session, change_set,
+confirm=True)` is the approval gate; without `confirm` it refuses, and apply stays
+atomic and stale-guarded.
+
+Verified live with `qwen3.5:4b-q4_K_M` on the RTX 3060: the model chose and called
+`propose_add_standby_pump`, the planner produced the DXF + register operations and
+reported the missing motor/cable information (not invented), plan only — see
+[docs/evaluations/qwen3.5-4b-cuda/doc_agent_live/VERIFICATION.md](evaluations/qwen3.5-4b-cuda/doc_agent_live/VERIFICATION.md).
+
+```powershell
+# live agent run (requires Ollama running with the model)
+.\.venv\Scripts\python.exe docs\evaluations\qwen3.5-4b-cuda\doc_agent_live\run_doc_agent.py
+```
