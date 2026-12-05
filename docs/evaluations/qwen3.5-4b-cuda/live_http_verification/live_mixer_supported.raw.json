@@ -1,0 +1,665 @@
+{
+  "http_status": 200,
+  "response": {
+    "provider": "ollama",
+    "model": "qwen3.5:4b-q4_K_M",
+    "is_language_model": true,
+    "final_text": "Mixer M1 has been configured with two inlet streams (F1: 2 kg/s at 20\u00b0C, F2: 1 kg/s at 80\u00b0C) and a single outlet product stream (P1). The energy balance calculation determined the outlet mass flow is 3.0 kg/s and temperature is 40.0\u00b0C, consistent with an adiabatic mixing process.",
+    "steps": 8,
+    "executed": [
+      {
+        "tool": "add_equipment",
+        "arguments": {
+          "kind": "mixer",
+          "id": "M1",
+          "name": "Mixer M1",
+          "position": {
+            "x": 0,
+            "y": 0
+          }
+        },
+        "ok": true,
+        "write": true,
+        "data": {
+          "id": "M1",
+          "kind": "mixer",
+          "name": "Mixer M1"
+        },
+        "error": null
+      },
+      {
+        "tool": "add_stream",
+        "arguments": {
+          "id": "F1",
+          "name": "Feed F1",
+          "source": null,
+          "target": "M1",
+          "mass_flow": {
+            "unit": "kg/s",
+            "value": 2
+          },
+          "temperature": {
+            "unit": "degC",
+            "value": 20
+          },
+          "cp": {
+            "unit": "kJ/(kg*K)",
+            "value": 4.18
+          }
+        },
+        "ok": true,
+        "write": true,
+        "data": {
+          "id": "F1",
+          "source": null,
+          "target": "M1"
+        },
+        "error": null
+      },
+      {
+        "tool": "add_stream",
+        "arguments": {
+          "id": "F2",
+          "name": "Feed F2",
+          "source": null,
+          "target": "M1",
+          "mass_flow": {
+            "unit": "kg/s",
+            "value": 1
+          },
+          "temperature": {
+            "unit": "degC",
+            "value": 80
+          },
+          "cp": {
+            "unit": "kJ/(kg*K)",
+            "value": 4.18
+          }
+        },
+        "ok": true,
+        "write": true,
+        "data": {
+          "id": "F2",
+          "source": null,
+          "target": "M1"
+        },
+        "error": null
+      },
+      {
+        "tool": "add_stream",
+        "arguments": {
+          "id": "P1",
+          "name": "Product P1",
+          "source": "M1",
+          "target": null,
+          "mass_flow": {
+            "unit": "kg/s",
+            "value": 0
+          },
+          "temperature": {
+            "unit": "degC",
+            "value": 0
+          },
+          "cp": {
+            "unit": "kJ/(kg*K)",
+            "value": 4.18
+          }
+        },
+        "ok": true,
+        "write": true,
+        "data": {
+          "id": "P1",
+          "source": "M1",
+          "target": null
+        },
+        "error": null
+      },
+      {
+        "tool": "solve_energy_balance",
+        "arguments": {
+          "equipment_id": "M1"
+        },
+        "ok": true,
+        "write": true,
+        "data": {
+          "node": "M1",
+          "outlet_stream": "P1",
+          "outlet_mass_flow_kg_s": 3.0,
+          "outlet_temperature_k": 313.15,
+          "outlet_temperature_degc": 40.0,
+          "outlet_cp_j_per_kg_k": 4180.0,
+          "outlet_cp_assumed": false,
+          "duty_w": 0.0,
+          "equations": [
+            "overall mass balance (1 outlet): m_out = sum(m_in)",
+            "energy balance: m_out*cp_out*(T_out - T_ref) = sum(m_i*cp_i*(T_i - T_ref)) + duty",
+            "=> T_out = T_ref + (sum(m_i*cp_i*(T_i - T_ref)) + duty) / (m_out*cp_out)"
+          ],
+          "assumptions": [
+            "steady state; sensible heat only (no latent heat, reaction, or pressure-enthalpy terms)",
+            "reference temperature = 298.15 K"
+          ],
+          "inputs": [
+            "F1",
+            "F2",
+            "P1"
+          ]
+        },
+        "error": null
+      },
+      {
+        "tool": "set_stream",
+        "arguments": {
+          "id": "P1",
+          "mass_flow": {
+            "unit": "kg/s",
+            "value": 3
+          },
+          "temperature": {
+            "unit": "degC",
+            "value": 40
+          }
+        },
+        "ok": true,
+        "write": true,
+        "data": {
+          "id": "P1",
+          "updated": true
+        },
+        "error": null
+      },
+      {
+        "tool": "run_validation",
+        "arguments": {},
+        "ok": true,
+        "write": false,
+        "data": {
+          "counts": {
+            "error": 0,
+            "warning": 0,
+            "info": 1
+          },
+          "ok": true,
+          "findings": [
+            {
+              "rule": "no_requirements",
+              "severity": "info",
+              "title": "No design requirements recorded",
+              "explanation": "The project has no stated design requirements to trace against.",
+              "entity": "proj-15b5b51d",
+              "entity_kind": "project",
+              "values": {},
+              "expected": "design intent captured as requirements",
+              "reference": "engineering provenance",
+              "suggestion": "Record the design basis/requirements for traceability."
+            }
+          ]
+        },
+        "error": null
+      }
+    ],
+    "proposals": [
+      {
+        "tool": "add_equipment",
+        "arguments": {
+          "kind": "mixer",
+          "id": "M1",
+          "name": "Mixer M1",
+          "position": {
+            "x": 0,
+            "y": 0
+          }
+        }
+      },
+      {
+        "tool": "add_stream",
+        "arguments": {
+          "id": "F1",
+          "name": "Feed F1",
+          "source": null,
+          "target": "M1",
+          "mass_flow": {
+            "unit": "kg/s",
+            "value": 2
+          },
+          "temperature": {
+            "unit": "degC",
+            "value": 20
+          },
+          "cp": {
+            "unit": "kJ/(kg*K)",
+            "value": 4.18
+          }
+        }
+      },
+      {
+        "tool": "add_stream",
+        "arguments": {
+          "id": "F2",
+          "name": "Feed F2",
+          "source": null,
+          "target": "M1",
+          "mass_flow": {
+            "unit": "kg/s",
+            "value": 1
+          },
+          "temperature": {
+            "unit": "degC",
+            "value": 80
+          },
+          "cp": {
+            "unit": "kJ/(kg*K)",
+            "value": 4.18
+          }
+        }
+      },
+      {
+        "tool": "add_stream",
+        "arguments": {
+          "id": "P1",
+          "name": "Product P1",
+          "source": "M1",
+          "target": null,
+          "mass_flow": {
+            "unit": "kg/s",
+            "value": 0
+          },
+          "temperature": {
+            "unit": "degC",
+            "value": 0
+          },
+          "cp": {
+            "unit": "kJ/(kg*K)",
+            "value": 4.18
+          }
+        }
+      },
+      {
+        "tool": "solve_energy_balance",
+        "arguments": {
+          "equipment_id": "M1"
+        }
+      },
+      {
+        "tool": "set_stream",
+        "arguments": {
+          "id": "P1",
+          "mass_flow": {
+            "unit": "kg/s",
+            "value": 3
+          },
+          "temperature": {
+            "unit": "degC",
+            "value": 40
+          }
+        }
+      }
+    ],
+    "preview_project": {
+      "id": "proj-15b5b51d",
+      "name": "live_mixer_supported",
+      "schema_version": 1,
+      "description": "",
+      "created_at": "2026-12-04T11:55:23.249634Z",
+      "updated_at": "2026-12-04T11:55:34.332432Z",
+      "revision": 6,
+      "components": [],
+      "equipment": [
+        {
+          "id": "M1",
+          "name": "Mixer M1",
+          "kind": "mixer",
+          "position": {
+            "x": 0.0,
+            "y": 0.0
+          },
+          "params": {}
+        }
+      ],
+      "streams": [
+        {
+          "id": "F1",
+          "name": "Feed F1",
+          "source": null,
+          "target": "M1",
+          "mass_flow": {
+            "value": 2.0,
+            "unit": "kg/s"
+          },
+          "temperature": {
+            "value": 20.0,
+            "unit": "degC"
+          },
+          "pressure": null,
+          "cp": {
+            "value": 4.18,
+            "unit": "kJ/(kg*K)"
+          },
+          "composition": {}
+        },
+        {
+          "id": "F2",
+          "name": "Feed F2",
+          "source": null,
+          "target": "M1",
+          "mass_flow": {
+            "value": 1.0,
+            "unit": "kg/s"
+          },
+          "temperature": {
+            "value": 80.0,
+            "unit": "degC"
+          },
+          "pressure": null,
+          "cp": {
+            "value": 4.18,
+            "unit": "kJ/(kg*K)"
+          },
+          "composition": {}
+        },
+        {
+          "id": "P1",
+          "name": "Product P1",
+          "source": "M1",
+          "target": null,
+          "mass_flow": {
+            "value": 3.0,
+            "unit": "kg/s"
+          },
+          "temperature": {
+            "value": 40.0,
+            "unit": "degC"
+          },
+          "pressure": null,
+          "cp": {
+            "value": 4.18,
+            "unit": "kJ/(kg*K)"
+          },
+          "composition": {}
+        }
+      ],
+      "requirements": [],
+      "assumptions": []
+    },
+    "preview_validation": {
+      "counts": {
+        "error": 0,
+        "warning": 0,
+        "info": 1
+      },
+      "ok": true,
+      "completeness": "validated",
+      "completeness_reason": "all required checks executed and passed",
+      "checks": [
+        {
+          "check": "mass_balance",
+          "title": "Mass balance around M1",
+          "entity": "M1",
+          "entity_kind": "equipment",
+          "status": "passed",
+          "required": true,
+          "missing_inputs": [],
+          "detail": "mass in = mass out within tolerance"
+        },
+        {
+          "check": "energy_balance",
+          "title": "Energy balance around M1",
+          "entity": "M1",
+          "entity_kind": "equipment",
+          "status": "passed",
+          "required": true,
+          "missing_inputs": [],
+          "detail": "sensible-heat balance closes within tolerance"
+        }
+      ],
+      "findings": [
+        {
+          "rule": "no_requirements",
+          "severity": "info",
+          "title": "No design requirements recorded",
+          "explanation": "The project has no stated design requirements to trace against.",
+          "entity": "proj-15b5b51d",
+          "entity_kind": "project",
+          "values": {},
+          "expected": "design intent captured as requirements",
+          "reference": "engineering provenance",
+          "suggestion": "Record the design basis/requirements for traceability."
+        }
+      ]
+    },
+    "provenance": [
+      {
+        "entity": "F1",
+        "entity_kind": "stream",
+        "property": "mass_flow",
+        "value": "2 kg/s",
+        "provenance": "user_provided",
+        "justification": "matches a value in the request",
+        "flagged": false
+      },
+      {
+        "entity": "F1",
+        "entity_kind": "stream",
+        "property": "temperature",
+        "value": "20 degC",
+        "provenance": "user_provided",
+        "justification": "matches a value in the request",
+        "flagged": false
+      },
+      {
+        "entity": "F1",
+        "entity_kind": "stream",
+        "property": "cp",
+        "value": "4.18 kJ/(kg*K)",
+        "provenance": "user_provided",
+        "justification": "matches a value in the request",
+        "flagged": false
+      },
+      {
+        "entity": "F2",
+        "entity_kind": "stream",
+        "property": "mass_flow",
+        "value": "1 kg/s",
+        "provenance": "user_provided",
+        "justification": "matches a value in the request",
+        "flagged": false
+      },
+      {
+        "entity": "F2",
+        "entity_kind": "stream",
+        "property": "temperature",
+        "value": "80 degC",
+        "provenance": "user_provided",
+        "justification": "matches a value in the request",
+        "flagged": false
+      },
+      {
+        "entity": "F2",
+        "entity_kind": "stream",
+        "property": "cp",
+        "value": "4.18 kJ/(kg*K)",
+        "provenance": "user_provided",
+        "justification": "matches a value in the request",
+        "flagged": false
+      },
+      {
+        "entity": "P1",
+        "entity_kind": "stream",
+        "property": "mass_flow",
+        "value": "3 kg/s",
+        "provenance": "derived_verified",
+        "justification": "outlet mass_flow; conservation balance around M1 closes (residual 0) from authorized inputs",
+        "flagged": false
+      },
+      {
+        "entity": "P1",
+        "entity_kind": "stream",
+        "property": "temperature",
+        "value": "40 degC",
+        "provenance": "derived_verified",
+        "justification": "outlet temperature; conservation balance around M1 closes (residual 0) from authorized inputs",
+        "flagged": false
+      },
+      {
+        "entity": "P1",
+        "entity_kind": "stream",
+        "property": "cp",
+        "value": "4.18 kJ/(kg*K)",
+        "provenance": "user_provided",
+        "justification": "matches a value in the request",
+        "flagged": false
+      }
+    ],
+    "base_revision": 0,
+    "provider_error": null,
+    "reconciliations": [],
+    "trace": [
+      {
+        "step": 0,
+        "text": "",
+        "tool_calls": [
+          {
+            "name": "add_equipment",
+            "arguments": {
+              "kind": "mixer",
+              "id": "M1",
+              "name": "Mixer M1",
+              "position": {
+                "x": 0,
+                "y": 0
+              }
+            }
+          }
+        ]
+      },
+      {
+        "step": 1,
+        "text": "",
+        "tool_calls": [
+          {
+            "name": "add_stream",
+            "arguments": {
+              "id": "F1",
+              "name": "Feed F1",
+              "source": null,
+              "target": "M1",
+              "mass_flow": {
+                "unit": "kg/s",
+                "value": 2
+              },
+              "temperature": {
+                "unit": "degC",
+                "value": 20
+              },
+              "cp": {
+                "unit": "kJ/(kg*K)",
+                "value": 4.18
+              }
+            }
+          }
+        ]
+      },
+      {
+        "step": 2,
+        "text": "",
+        "tool_calls": [
+          {
+            "name": "add_stream",
+            "arguments": {
+              "id": "F2",
+              "name": "Feed F2",
+              "source": null,
+              "target": "M1",
+              "mass_flow": {
+                "unit": "kg/s",
+                "value": 1
+              },
+              "temperature": {
+                "unit": "degC",
+                "value": 80
+              },
+              "cp": {
+                "unit": "kJ/(kg*K)",
+                "value": 4.18
+              }
+            }
+          }
+        ]
+      },
+      {
+        "step": 3,
+        "text": "",
+        "tool_calls": [
+          {
+            "name": "add_stream",
+            "arguments": {
+              "id": "P1",
+              "name": "Product P1",
+              "source": "M1",
+              "target": null,
+              "mass_flow": {
+                "unit": "kg/s",
+                "value": 0
+              },
+              "temperature": {
+                "unit": "degC",
+                "value": 0
+              },
+              "cp": {
+                "unit": "kJ/(kg*K)",
+                "value": 4.18
+              }
+            }
+          }
+        ]
+      },
+      {
+        "step": 4,
+        "text": "",
+        "tool_calls": [
+          {
+            "name": "solve_energy_balance",
+            "arguments": {
+              "equipment_id": "M1"
+            }
+          }
+        ]
+      },
+      {
+        "step": 5,
+        "text": "",
+        "tool_calls": [
+          {
+            "name": "set_stream",
+            "arguments": {
+              "id": "P1",
+              "mass_flow": {
+                "unit": "kg/s",
+                "value": 3
+              },
+              "temperature": {
+                "unit": "degC",
+                "value": 40
+              }
+            }
+          }
+        ]
+      },
+      {
+        "step": 6,
+        "text": "",
+        "tool_calls": [
+          {
+            "name": "run_validation",
+            "arguments": {}
+          }
+        ]
+      },
+      {
+        "step": 7,
+        "text": "Mixer M1 has been configured with two inlet streams (F1: 2 kg/s at 20\u00b0C, F2: 1 kg/s at 80\u00b0C) and a single outlet product stream (P1). The energy balance calculation determined the outlet mass flow is 3.0 kg/s and temperature is 40.0\u00b0C, consistent with an adiabatic mixing process.",
+        "tool_calls": []
+      }
+    ]
+  }
+}

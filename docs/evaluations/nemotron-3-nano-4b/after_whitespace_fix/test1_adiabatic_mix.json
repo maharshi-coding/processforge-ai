@@ -1,0 +1,24 @@
+{
+  "test": "test1_adiabatic_mix",
+  "error": "HTTPStatusError: Server error '500 Internal Server Error' for url 'http://127.0.0.1:11434/api/chat'\nFor more information check: https://developer.mozilla.org/en-US/docs/Web/HTTP/Status/500",
+  "user_prompt": "Set up a steady-state adiabatic liquid mixing process using the tools. Create a mixer with id M1. Create inlet stream F1 into M1: mass flow 2 kg/s, temperature 20 degC, cp 4.18 kJ/(kg*K). Create inlet stream F2 into M1: mass flow 1 kg/s, temperature 80 degC, cp 4.18 kJ/(kg*K). Both inlets are the same liquid. Adiabatic mixing: no reaction, no phase change, no shaft work. Create the outlet product stream P1 from M1 (source M1, target null). Determine P1's mass flow and temperature from the steady-state mass and energy balances and set them on P1 using the tools. Then run the validation and give a short summary with the assumptions.",
+  "model": {
+    "name": "nemotron-3-nano:4b-q4_K_M",
+    "details": {
+      "parent_model": "",
+      "format": "gguf",
+      "family": "nemotron_h",
+      "families": [
+        "nemotron_h"
+      ],
+      "parameter_size": "4.0B",
+      "quantization_level": "Q4_K_M"
+    },
+    "num_ctx": 4096,
+    "think": false,
+    "timeout_s": 600.0,
+    "ollama_version": "0.40.19",
+    "platform": "Windows 10 AMD64",
+    "python": "3.11.9"
+  }
+}

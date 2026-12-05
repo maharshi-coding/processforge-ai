@@ -50,7 +50,8 @@ def test_agent_plan_and_apply(client):
     assert len(before["equipment"]) == 0
 
     applied = client.post(f"/api/projects/{pid}/agent/apply",
-                          json={"proposals": plan["proposals"]}).json()
+                          json={"proposals": plan["proposals"],
+                                "base_revision": plan["base_revision"]}).json()
     assert applied["ok"] in (True, False)  # applied without server error
     after = client.get(f"/api/projects/{pid}").json()["project"]
     assert len(after["equipment"]) == 3

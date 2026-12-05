@@ -40,7 +40,7 @@ def preflight(settings: Optional[Settings] = None) -> dict:
         root = settings.workspace_root
         root.mkdir(parents=True, exist_ok=True)
         probe = root / ".write_probe"
-        probe.write_text("ok")
+        probe.write_text("ok", encoding="utf-8")
         probe.unlink()
         checks.append(Check("workspace_writable", True, True, f"{root} writable"))
     except Exception as exc:

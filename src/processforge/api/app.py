@@ -33,7 +33,10 @@ class AgentApplyReq(BaseModel):
     proposals: list[dict]
     request: str = ""
     approved: list = []  # [[entity, property], ...] the user accepts as assumptions
-    base_revision: Optional[int] = None  # project revision the engineer reviewed
+    # The project revision the engineer reviewed (from the plan response). REQUIRED: the
+    # stale-proposal guard cannot be bypassed by omitting it, so an approved plan can
+    # never be applied blind to a project that changed after review.
+    base_revision: int
 
 
 class ImportProjectReq(BaseModel):
@@ -53,6 +56,8 @@ def _serialize_agent(result: AgentResult) -> dict:
         "preview_validation": result.preview_validation,
         "provenance": result.provenance,
         "base_revision": result.base_revision,
+        "provider_error": result.provider_error,
+        "reconciliations": result.reconciliations,
         "trace": result.trace,
     }
 

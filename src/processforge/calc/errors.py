@@ -43,9 +43,22 @@ class NumericalError(CalculationError):
     code = "numerical"
 
 
+class UnsupportedConfigurationError(CalculationError):
+    """The requested calculation is not a valid model for this configuration.
+
+    Raised when a deterministic method would need an input it does not have or an effect
+    it does not model (reaction, phase change, shaft work, a heat duty) — so it refuses
+    rather than return a misleading number. The inputs may all be present; it is the
+    *equation* that does not apply.
+    """
+
+    code = "unsupported_configuration"
+
+
 __all__ = [
     "CalculationError",
     "MissingDataError",
     "PhysicalRangeError",
     "NumericalError",
+    "UnsupportedConfigurationError",
 ]

@@ -71,11 +71,15 @@ class ProjectStore:
         pdir.mkdir(parents=True, exist_ok=True)
         path = pdir / PROJECT_FILE
         payload = project.model_dump_json(indent=2)
-        path.write_text(payload)
+        # UTF-8 explicitly: project data may contain non-ASCII engineering text
+        # (Greek symbols, degree signs, accents). The platform default on Windows is
+        # cp1252, which raises UnicodeEncodeError on those characters.
+        path.write_text(payload, encoding="utf-8")
 
         revdir = pdir / "revisions"
         revdir.mkdir(exist_ok=True)
-        (revdir / f"rev-{project.revision:06d}.json").write_text(project.model_dump_json())
+        (revdir / f"rev-{project.revision:06d}.json").write_text(
+            project.model_dump_json(), encoding="utf-8")
 
         with self._connect() as conn:
             conn.execute(
@@ -92,7 +96,7 @@ class ProjectStore:
         path = self.path_for(project_id)
         if not path.exists():
             raise FileNotFoundError(f"no project {project_id!r} in workspace")
-        raw = migrate(json.loads(path.read_text()))
+        raw = migrate(json.loads(path.read_text(encoding="utf-8")))
         return Project.model_validate(raw)
 
     def list_projects(self) -> list[dict]:
@@ -124,7 +128,7 @@ class ProjectStore:
         f = self._dir(project_id) / "revisions" / f"rev-{revision:06d}.json"
         if not f.exists():
             raise FileNotFoundError(f"no revision {revision} for {project_id!r}")
-        return Project.model_validate(migrate(json.loads(f.read_text())))
+        return Project.model_validate(migrate(json.loads(f.read_text(encoding="utf-8"))))
 
     # -- validation staleness ---------------------------------------------
     def record_validation(self, report: ValidationReport) -> None:

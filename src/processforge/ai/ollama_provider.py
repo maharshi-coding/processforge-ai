@@ -16,10 +16,36 @@ import httpx
 from .provider import ChatMessage, ModelProvider, ProviderResponse, ToolCall, ToolSpec
 
 
+def _normalize_ws(value):
+    """Strip surrounding whitespace from string values in parsed tool arguments.
+
+    Some Ollama chat templates return tool-call string argument values with leading
+    or trailing whitespace. Observed with the ``nemotron_h`` family (Nemotron Nano):
+    after the first turn, every string argument arrives prefixed with a newline — e.g.
+    ``{"kind": " \\ntank"}`` instead of ``{"kind": "tank"}`` — which makes an otherwise
+    valid enum/id value fail to match and sends the agent into a retry loop.
+
+    No ProcessForge tool argument ever carries meaningful leading/trailing whitespace
+    (ids, equipment kinds, unit strings, stream references, names), so normalizing it
+    at the provider boundary is a safe, model-agnostic robustness measure. It touches
+    only surrounding whitespace on strings; numbers, booleans, null, and the internal
+    content of a string are left exactly as the model produced them, so no engineering
+    *value* is altered. This mirrors the existing ``_norm_ref`` null-string coercion in
+    the tools layer.
+    """
+    if isinstance(value, str):
+        return value.strip()
+    if isinstance(value, dict):
+        return {k: _normalize_ws(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_normalize_ws(v) for v in value]
+    return value
+
+
 class OllamaProvider(ModelProvider):
     name = "ollama"
 
-    def __init__(self, host: str = "http://127.0.0.1:11434", model: str = "qwen3.5:4b",
+    def __init__(self, host: str = "http://127.0.0.1:11434", model: str = "qwen3.5:4b-q4_K_M",
                  timeout: float = 240.0, num_ctx: Optional[int] = None,
                  think: Optional[bool] = False) -> None:
         self.host = host.rstrip("/")
@@ -119,7 +145,10 @@ class OllamaProvider(ModelProvider):
                     args = json.loads(args)
                 except json.JSONDecodeError:
                     args = {"_raw": args}
-            tool_calls.append(ToolCall(name=fn.get("name", ""), arguments=args or {}))
+            # Normalize whitespace-padded argument values (see _normalize_ws): keeps the
+            # agent robust to templates like nemotron_h without altering any value.
+            args = _normalize_ws(args or {})
+            tool_calls.append(ToolCall(name=(fn.get("name") or "").strip(), arguments=args))
         return ProviderResponse(
             provider=self.name,
             model=self.model,
