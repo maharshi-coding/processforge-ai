@@ -1,0 +1,85 @@
+"""Synthetic engineering-document fixtures for docintel tests.
+
+Everything here is original, generated programmatically — a tiny P&ID-style DXF
+and a matching set of registers (equipment / motor / line) — so tests are
+reproducible and no proprietary drawing is ever vendored. The sample intentionally
+contains a pump P-101A, a vessel V-201, an instrument FT-100, a line 6"-CS-1001, a
+title block carrying a revision, and uninterpreted geometry.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+
+def build_sample_pid(path: str | Path) -> Path:
+    """Write a small synthetic P&ID DXF to ``path`` and return it."""
+    import ezdxf
+
+    doc = ezdxf.new("R2010")
+    for layer in ("EQUIPMENT", "PIPING", "INSTRUMENTS", "TITLE"):
+        if layer not in doc.layers:
+            doc.layers.add(layer)
+
+    pump = doc.blocks.new(name="CENTRIFUGAL_PUMP")
+    pump.add_circle((0, 0), radius=1.0)
+    pump.add_attdef(tag="TAG", insert=(0, 1.5), dxfattribs={"height": 0.4})
+
+    vessel = doc.blocks.new(name="VESSEL")
+    vessel.add_lwpolyline([(0, 0), (2, 0), (2, 4), (0, 4), (0, 0)])
+    vessel.add_attdef(tag="TAG", insert=(0, 4.5), dxfattribs={"height": 0.4})
+
+    bubble = doc.blocks.new(name="INSTRUMENT_BUBBLE")
+    bubble.add_circle((0, 0), radius=0.6)
+    bubble.add_attdef(tag="TAG", insert=(0, 0.8), dxfattribs={"height": 0.3})
+
+    title = doc.blocks.new(name="TITLE_BLOCK")
+    title.add_lwpolyline([(0, 0), (10, 0), (10, 3), (0, 3), (0, 0)])
+    title.add_attdef(tag="REV", insert=(1, 1), dxfattribs={"height": 0.3})
+
+    msp = doc.modelspace()
+
+    def place(block: str, point: tuple[float, float], values: dict[str, str], layer: str):
+        ref = msp.add_blockref(block, point, dxfattribs={"layer": layer})
+        ref.add_auto_attribs(values)
+        return ref
+
+    place("CENTRIFUGAL_PUMP", (10, 10), {"TAG": "P-101A"}, "EQUIPMENT")
+    place("VESSEL", (30, 20), {"TAG": "V-201"}, "EQUIPMENT")
+    place("INSTRUMENT_BUBBLE", (12, 14), {"TAG": "FT-100"}, "INSTRUMENTS")
+    place("TITLE_BLOCK", (0, 0), {"REV": "A"}, "TITLE")
+
+    msp.add_text('6"-CS-1001', dxfattribs={"layer": "PIPING", "height": 0.5}).set_placement((15, 10))
+    msp.add_line((11, 10), (29, 20), dxfattribs={"layer": "PIPING"})
+
+    path = Path(path)
+    doc.saveas(str(path))
+    return path
+
+
+def build_sample_registers(path: str | Path) -> Path:
+    """Write a synthetic multi-sheet engineering register XLSX to ``path``."""
+    import openpyxl
+
+    wb = openpyxl.Workbook()
+
+    eq = wb.active
+    eq.title = "Equipment"
+    eq.append(["Tag No", "Description", "Type", "Service"])
+    eq.append(["P-101A", "Crude Feed Pump", "Pump", "Crude feed"])
+    eq.append(["V-201", "Surge Drum", "Vessel", "Feed surge"])
+
+    mot = wb.create_sheet("Motors")
+    mot.append(["Motor No", "Driven Equipment", "Rating kW", "RPM"])
+    mot.append(["M-101A", "P-101A", "=15*1", 2950])  # formula cell in Rating kW
+
+    lines = wb.create_sheet("Lines")
+    lines.append(["Line No", "From", "To", "Size"])
+    lines.append(['6"-CS-1001', "V-201", "P-101A", '6"'])
+
+    path = Path(path)
+    wb.save(str(path))
+    return path
+
+
+__all__ = ["build_sample_pid", "build_sample_registers"]

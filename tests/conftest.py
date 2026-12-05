@@ -24,6 +24,12 @@ def store(settings):
 
 
 @pytest.fixture
+def workspace(tmp_path):
+    """A clean :class:`Workspace` jail rooted at a temp dir (for document imports)."""
+    return Workspace(tmp_path / "ws")
+
+
+@pytest.fixture
 def service(store, settings):
     return ProcessForgeService(store=store, settings=settings)
 
