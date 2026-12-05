@@ -57,8 +57,12 @@ class DocAgentPlanReq(BaseModel):
     request: str
 
 
-class DocAgentApplyReq(BaseModel):
-    change_set: dict
+class StandbyProposalReq(BaseModel):
+    source_pump_tag: str
+    new_tag: str
+
+
+class ProposalApplyReq(BaseModel):
     confirm: bool = False
 
 
@@ -231,9 +235,18 @@ def create_app(service: Optional[ProcessForgeService] = None) -> FastAPI:
     def doc_agent_plan(pid: str, req: DocAgentPlanReq) -> dict:
         return _guard(lambda: doc_service.agent_plan(pid, req.request))
 
-    @app.post("/api/doc-projects/{pid}/agent/apply")
-    def doc_agent_apply(pid: str, req: DocAgentApplyReq) -> dict:
-        return _guard(lambda: doc_service.agent_apply(pid, req.change_set, req.confirm))
+    @app.post("/api/doc-projects/{pid}/proposals")
+    def create_standby_proposal(pid: str, req: StandbyProposalReq) -> dict:
+        return _guard(lambda: doc_service.create_standby_proposal(
+            pid, req.source_pump_tag, req.new_tag))
+
+    @app.get("/api/doc-projects/{pid}/proposals/{proposal_id}/preview")
+    def preview_proposal(pid: str, proposal_id: str) -> dict:
+        return _guard(lambda: doc_service.preview_proposal(pid, proposal_id))
+
+    @app.post("/api/doc-projects/{pid}/proposals/{proposal_id}/apply")
+    def apply_proposal(pid: str, proposal_id: str, req: ProposalApplyReq) -> dict:
+        return _guard(lambda: doc_service.apply_proposal(pid, proposal_id, req.confirm))
 
     # Static UI (served last so /api/* routes win).
     web = _web_dir()

@@ -22,7 +22,12 @@ from ..ai import select_provider
 from ..config import Settings, get_settings
 from ..docintel.agent import DocumentAgent, DocumentSession
 from ..docintel.consistency import run_consistency_checks
-from ..docintel.editing.changeset import ChangeSet, apply_change_set
+from ..docintel.editing.changeset import (
+    ChangeSet,
+    ChangeSetError,
+    apply_change_set,
+    plan_add_standby_pump,
+)
 from ..docintel.importers import (
     DocumentImportError,
     ImportLimits,
@@ -31,12 +36,14 @@ from ..docintel.importers import (
 )
 from ..docintel.link import build_linked_model
 from ..docintel.model import EntityType, new_id
+from ..docintel.preview import preview_change_set
 from ..docintel.query import ModelQuery
 from ..security.paths import Workspace, WorkspaceError
 from .service import ServiceError
 
 _META = "meta.json"
 _PROPOSED = "proposed"
+_PROPOSALS = ".proposals"
 _MAX_DECODED = ImportLimits().max_bytes
 
 
@@ -204,6 +211,66 @@ class DocumentService:
         report = run_consistency_checks(session.model, session.links.unresolved)
         return report.model_dump(mode="json")
 
+    # -- proposal store (server-managed, tamper-evident) -------------------
+    def _proposals_dir(self, pid: str) -> Path:
+        d = self._project_ws(pid).root / _PROPOSALS
+        d.mkdir(parents=True, exist_ok=True)
+        return d
+
+    def _store_proposal(self, pid: str, cs: ChangeSet) -> str:
+        proposal_id = new_id("prop")
+        (self._proposals_dir(pid) / f"{proposal_id}.json").write_text(
+            cs.model_dump_json(), encoding="utf-8")
+        return proposal_id
+
+    def _load_proposal(self, pid: str, proposal_id: str) -> ChangeSet:
+        safe = Path(proposal_id).name
+        if safe != proposal_id or not proposal_id:
+            raise ServiceError(f"invalid proposal id {proposal_id!r}")
+        path = self._proposals_dir(pid) / f"{safe}.json"
+        if not path.exists():
+            raise ServiceError(f"no proposal {proposal_id!r} for this doc-project")
+        return ChangeSet.model_validate_json(path.read_text(encoding="utf-8"))
+
+    def _drawing_relpath_for(self, session: DocumentSession, tag: str) -> Optional[str]:
+        ent = ModelQuery(session.model).canonical(tag)
+        if ent is None:
+            return None
+        for s in ent.sources:
+            if s.method.startswith("dxf"):
+                doc = session.model.document_by_id(s.document_id)
+                if doc:
+                    return doc.relpath
+        return None
+
+    def _proposal_response(self, pid: str, cs: ChangeSet) -> dict:
+        proposal_id = self._store_proposal(pid, cs)
+        return {
+            "proposal_id": proposal_id,
+            "change_set": cs.model_dump(mode="json"),
+            "affected_entities": cs.affected_entities,
+            "assumptions": cs.assumptions,
+            "missing_inputs": cs.missing_inputs,
+            "outputs": [o.output_relpath for o in cs.operations],
+            "note": "proposal only — review the preview, then apply by proposal_id with confirm",
+        }
+
+    # -- deterministic quick action ---------------------------------------
+    def create_standby_proposal(self, pid: str, source_pump_tag: str, new_tag: str) -> dict:
+        if not source_pump_tag or not new_tag:
+            raise ServiceError("source_pump_tag and new_tag are required")
+        session = self._session(pid)
+        drawing = self._drawing_relpath_for(session, source_pump_tag)
+        if not drawing:
+            raise ServiceError(f"could not locate a drawing containing {source_pump_tag!r}")
+        try:
+            cs = plan_add_standby_pump(session.workspace, session.model,
+                                       source_pump_tag=source_pump_tag, new_tag=new_tag,
+                                       drawing_relpath=drawing)
+        except ChangeSetError as exc:
+            raise ServiceError(str(exc)) from exc
+        return self._proposal_response(pid, cs)
+
     # -- agent --------------------------------------------------------------
     def agent_plan(self, pid: str, request: str) -> dict:
         if not request or not request.strip():
@@ -211,20 +278,31 @@ class DocumentService:
         session = self._session(pid)
         provider, _ = select_provider(self.settings)
         result = DocumentAgent(provider).plan(request.strip(), session)
-        return _serialize_doc_agent(result)
+        out = _serialize_doc_agent(result)
+        # Store the model's proposal server-side; the client only ever gets an id to
+        # apply. The reviewed operations and preconditions never round-trip through the
+        # client, so a tampered payload cannot bypass approval.
+        out["proposal_id"] = (self._store_proposal(pid, result.change_set)
+                              if result.change_set is not None else None)
+        return out
 
-    def agent_apply(self, pid: str, change_set: dict, confirm: bool) -> dict:
-        self._require(pid)
+    # -- preview & apply (by server-managed proposal id) ------------------
+    def preview_proposal(self, pid: str, proposal_id: str) -> dict:
+        cs = self._load_proposal(pid, proposal_id)
+        preview = preview_change_set(self._project_ws(pid), cs)
+        return preview.model_dump(mode="json")
+
+    def apply_proposal(self, pid: str, proposal_id: str, confirm: bool) -> dict:
+        cs = self._load_proposal(pid, proposal_id)  # authoritative server-side copy
         if not confirm:
-            return {"applied_ok": False, "approved": False,
+            return {"applied_ok": False, "approved": False, "proposal_id": proposal_id,
                     "message": "engineer approval required: set confirm=true to apply"}
-        try:
-            cs = ChangeSet.model_validate(change_set)
-        except Exception as exc:  # noqa: BLE001 - pydantic validation error
-            raise ServiceError(f"invalid change_set: {exc}") from exc
-        ws = self._project_ws(pid)
-        result = apply_change_set(ws, cs)
-        return {"approved": True, **result.model_dump()}
+        result = apply_change_set(self._project_ws(pid), cs)
+        payload = {"approved": True, "proposal_id": proposal_id, **result.model_dump()}
+        if result.applied_ok:
+            # Consume the proposal so the same approval cannot be replayed.
+            (self._proposals_dir(pid) / f"{Path(proposal_id).name}.json").unlink(missing_ok=True)
+        return payload
 
 
 __all__ = ["DocumentService", "_serialize_doc_agent"]

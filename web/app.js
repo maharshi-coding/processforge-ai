@@ -604,50 +604,76 @@ async function renderDocDetail(c) {
   for (const f of cons.findings)
     cl.append(el(`<div class="finding ${f.severity==="error"?"error":(f.severity==="warning"?"warning":"info")}"><div class="title">${esc(f.title)}</div><div class="expl mono">${esc(f.check)}${f.entities&&f.entities.length?(" · "+esc(f.entities.join(", "))):""}</div></div>`));
 
-  // Assistant
-  const asst = el(`<div class="card"><h2>AI assistant</h2>
-    <p class="sub">Ask the local model to propose a coordinated change. It proposes only — nothing is written until you approve.</p>
+  // Propose a change (deterministic quick action + local AI)
+  const asst = el(`<div class="card"><h2>Propose a change</h2>
+    <p class="sub">Propose a coordinated change for review. Nothing is written until you approve. The proposal is held on the server and applied by id — the operations never round-trip through the browser.</p>
+    <div class="row">
+      <div><label>Duty pump tag</label><input id="dp-src" placeholder="P-101A"/></div>
+      <div><label>New standby tag</label><input id="dp-new" placeholder="P-101B"/></div>
+    </div>
+    <div class="btn-row"><button class="btn" id="dp-standby">Propose standby pump</button></div>
+    <label style="margin-top:14px;display:block">Or ask the local AI</label>
     <textarea id="dp-req" rows="2" placeholder="e.g. Add a standby pump P-101B alongside P-101A"></textarea>
-    <div class="btn-row"><button class="btn" id="dp-plan">Plan</button></div>
+    <div class="btn-row"><button class="btn secondary" id="dp-plan">Plan with AI</button></div>
     <div id="dp-proposal"></div></div>`);
   c.append(asst);
+  const out = asst.querySelector("#dp-proposal");
+  asst.querySelector("#dp-standby").onclick = async () => {
+    const source_pump_tag = asst.querySelector("#dp-src").value.trim() || "P-101A";
+    const new_tag = asst.querySelector("#dp-new").value.trim() || "P-101B";
+    out.innerHTML = `<div class="sub">Preparing proposal…</div>`;
+    try {
+      const prop = await api(`/api/doc-projects/${docState.id}/proposals`, { method: "POST", body: { source_pump_tag, new_tag } });
+      await showProposal(out, prop.proposal_id, prop);
+    } catch (e) { out.innerHTML = ""; toast(e.message); }
+  };
   asst.querySelector("#dp-plan").onclick = async () => {
     const request = asst.querySelector("#dp-req").value.trim();
     if (!request) return toast("Enter a request");
-    const out = asst.querySelector("#dp-proposal"); out.innerHTML = `<div class="sub">Planning…</div>`;
+    out.innerHTML = `<div class="sub">Planning with the local model…</div>`;
     try {
-      docState.plan = await api(`/api/doc-projects/${docState.id}/agent/plan`, { method: "POST", body: { request } });
-      renderDocProposal(out, docState.plan);
+      const plan = await api(`/api/doc-projects/${docState.id}/agent/plan`, { method: "POST", body: { request } });
+      if (!plan.proposal_id) {
+        out.innerHTML = `<div class="finding warning"><div class="title">No change proposed</div><div class="expl">${esc(plan.final_text || plan.provider_error || "The agent did not propose a change.")}</div></div>`;
+        return;
+      }
+      await showProposal(out, plan.proposal_id, plan);
     } catch (e) { out.innerHTML = ""; toast(e.message); }
   };
-  if (docState.plan) renderDocProposal(asst.querySelector("#dp-proposal"), docState.plan);
 }
 
-function renderDocProposal(out, plan) {
+async function showProposal(out, proposalId, summary) {
+  out.innerHTML = `<div class="sub">Loading preview…</div>`;
+  let pv;
+  try { pv = await api(`/api/doc-projects/${docState.id}/proposals/${proposalId}/preview`); }
+  catch (e) { out.innerHTML = ""; return toast("preview: " + e.message); }
+  renderProposalReview(out, proposalId, summary, pv);
+}
+
+function renderProposalReview(out, proposalId, summary, pv) {
   out.innerHTML = "";
-  if (plan.provider_error) { out.append(el(`<div class="finding error"><div class="title">Model error</div><div class="expl">${esc(plan.provider_error)}</div></div>`)); return; }
-  const cs = plan.change_set;
-  if (!cs) {
-    out.append(el(`<div class="finding warning"><div class="title">No change proposed</div><div class="expl">${esc(plan.final_text || "The agent did not propose a change set.")}</div></div>`));
-    return;
-  }
-  const ops = (cs.operations || []).map(o => `<li><span class="mono">${esc(o.kind)}</span> → ${esc(o.output_relpath)} <span style="color:var(--muted)">${esc(o.description||"")}</span></li>`).join("");
-  const assume = (cs.assumptions || []).map(a => `<li>${esc(a)}</li>`).join("");
-  const missing = (plan.missing_inputs || cs.missing_inputs || []).map(m => `<li>${esc(m)}</li>`).join("");
-  const card = el(`<div class="finding info" style="margin-top:12px">
-    <div class="title">Proposed: ${esc(cs.title)} <span class="mono" style="color:var(--muted)">review required</span></div>
-    <div class="expl"><b>Operations</b><ul>${ops}</ul>
+  const assume = (pv.assumptions || summary.assumptions || []).map(a => `<li>${esc(a)}</li>`).join("");
+  const missing = (pv.missing_inputs || summary.missing_inputs || []).map(m => `<li>${esc(m)}</li>`).join("");
+  const outputs = (pv.outputs || summary.outputs || []).map(o => `<code>${esc(o)}</code>`).join(" ");
+  out.append(el(`<div class="finding info" style="margin-top:12px">
+    <div class="title">Proposed: ${esc(pv.title || (summary.change_set && summary.change_set.title) || "change")} <span class="mono" style="color:var(--muted)">review required · ${esc(proposalId)}</span></div>
+    <div class="expl">
       ${assume?`<b>Assumptions</b><ul>${assume}</ul>`:""}
-      ${missing?`<b>Missing information (not invented)</b><ul>${missing}</ul>`:""}</div>
-    <div class="btn-row"><button class="btn" id="dp-apply">Approve &amp; apply</button></div>
-    <div id="dp-apply-out"></div></div>`);
-  out.append(card);
-  card.querySelector("#dp-apply").onclick = async () => {
-    const o = card.querySelector("#dp-apply-out");
+      ${missing?`<b>Missing information (not invented)</b><ul>${missing}</ul>`:""}
+      <b>Files that will be written</b><div>${outputs || "<i>none</i>"}</div>
+    </div></div>`));
+
+  for (const d of (pv.drawings || [])) out.append(renderDrawingPreview(d));
+  for (const r of (pv.registers || [])) out.append(renderRegisterPreview(r));
+
+  const applyCard = el(`<div class="card"><div class="btn-row"><button class="btn" id="dp-apply">Approve &amp; apply</button></div><div id="dp-apply-out"></div></div>`);
+  out.append(applyCard);
+  applyCard.querySelector("#dp-apply").onclick = async () => {
+    const o = applyCard.querySelector("#dp-apply-out");
     try {
-      const r = await api(`/api/doc-projects/${docState.id}/agent/apply`, { method: "POST", body: { change_set: cs, confirm: true } });
+      const r = await api(`/api/doc-projects/${docState.id}/proposals/${proposalId}/apply`, { method: "POST", body: { confirm: true } });
       if (!r.applied_ok) {
-        o.innerHTML = `<div class="finding error"><div class="title">Not applied${r.stale?" — stale":""}</div><div class="expl">${esc(r.message||"nothing was written")}</div></div>`;
+        o.innerHTML = `<div class="finding error"><div class="title">Not applied${r.stale?" — stale (source changed)":""}</div><div class="expl">${esc(r.message||"nothing was written")}</div></div>`;
         toast("Apply failed — nothing written"); return;
       }
       o.innerHTML = `<div class="finding info"><div class="title">Applied — ${r.outputs.length} document(s) written</div><div class="expl mono">${esc((r.outputs||[]).join(", "))}</div></div>`;
@@ -655,6 +681,84 @@ function renderDocProposal(out, plan) {
       await openDocProject(docState.id);
     } catch (e) { toast(e.message); }
   };
+}
+
+function renderDrawingPreview(d) {
+  const card = el(`<div class="card"><h2>Drawing: ${esc(d.source_relpath)}</h2>
+    <div class="btn-row">
+      <button class="btn secondary" data-v="original">Original</button>
+      <button class="btn secondary" data-v="proposed">Proposed</button>
+      <button class="btn secondary" data-v="changes">Changes</button>
+      <button class="btn secondary" id="dp-fit">Fit</button>
+    </div>
+    <div class="svg-stage" id="svg-stage"></div>
+    <div class="list" id="dp-added" style="margin-top:10px"></div></div>`);
+  const stage = card.querySelector("#svg-stage");
+  const svgs = { original: d.original_svg, proposed: d.proposed_svg, changes: d.changes_svg };
+  let viewer = { fit() {} };
+  const show = (v) => { viewer = mountSvg(stage, svgs[v] || ""); };
+  card.querySelectorAll("button[data-v]").forEach(b => (b.onclick = () => show(b.dataset.v)));
+  card.querySelector("#dp-fit").onclick = () => viewer.fit();
+  const added = card.querySelector("#dp-added");
+  for (const a of (d.added || []))
+    added.append(el(`<div class="finding info"><div class="title">+ ${esc(a.new_tag||"(entity)")} <span class="mono" style="color:var(--muted)">${esc(a.block||"")} · handle ${esc(a.new_handle||"")}</span></div><div class="expl">${esc(a.detail||"")}</div></div>`));
+  if (d.warnings && d.warnings.length)
+    added.append(el(`<div class="finding warning"><div class="title">Rendering notes</div><div class="expl">${esc(d.warnings.join(" · "))}</div></div>`));
+  show("changes");
+  return card;
+}
+
+function renderRegisterPreview(r) {
+  const card = el(`<div class="card"><h2>Register: ${esc(r.source_relpath)}</h2></div>`);
+  for (const row of (r.added_rows || [])) {
+    const cells = Object.entries(row.cells || {}).map(([k, v]) => `<tr><td class="mono">${esc(k)}</td><td>${esc(v)}</td></tr>`).join("");
+    card.append(el(`<div class="finding info"><div class="title">+ Added row in ${esc(row.sheet)} (row ${esc(row.row)})</div><table class="diff">${cells}</table></div>`));
+  }
+  for (const m of (r.modified_cells || []))
+    card.append(el(`<div class="finding warning"><div class="title">~ ${esc(m.sheet)}!${esc(m.cell)} <span class="mono" style="color:var(--muted)">${esc(m.header)}</span></div><div class="expl">${esc(m.original)} → ${esc(m.proposed)}</div></div>`));
+  for (const dc of (r.deleted_cells || []))
+    card.append(el(`<div class="finding error"><div class="title">− ${esc(dc.sheet)}!${esc(dc.cell)}</div><div class="expl">removed: ${esc(dc.original)}</div></div>`));
+  if (!(r.added_rows||[]).length && !(r.modified_cells||[]).length && !(r.deleted_cells||[]).length)
+    card.append(el(`<div class="empty">No cell changes.</div>`));
+  return card;
+}
+
+// Lightweight SVG pan/zoom/fit by adjusting the viewBox (no dependencies).
+function mountSvg(container, svgString) {
+  container.innerHTML = svgString;
+  const svg = container.querySelector("svg");
+  if (!svg) { container.innerHTML = `<div class="empty">no drawing</div>`; return { fit() {} }; }
+  svg.setAttribute("width", "100%"); svg.setAttribute("height", "100%");
+  svg.style.display = "block"; svg.style.cursor = "grab";
+  let vb = svg.viewBox && svg.viewBox.baseVal && svg.viewBox.baseVal.width ? svg.viewBox.baseVal : null;
+  if (!vb) {
+    const w = parseFloat(svg.getAttribute("width")) || 1000, h = parseFloat(svg.getAttribute("height")) || 1000;
+    svg.setAttribute("viewBox", `0 0 ${w} ${h}`); vb = svg.viewBox.baseVal;
+  }
+  const orig = { x: vb.x, y: vb.y, w: vb.width, h: vb.height };
+  const set = (x, y, w, h) => svg.setAttribute("viewBox", `${x} ${y} ${w} ${h}`);
+  container.onwheel = (e) => {
+    e.preventDefault();
+    const b = svg.viewBox.baseVal, f = e.deltaY < 0 ? 0.85 : 1.18;
+    const mx = b.x + b.width * (e.offsetX / container.clientWidth);
+    const my = b.y + b.height * (e.offsetY / container.clientHeight);
+    set(mx - (mx - b.x) * f, my - (my - b.y) * f, b.width * f, b.height * f);
+  };
+  let drag = null;
+  container.onpointerdown = (e) => {
+    const b = svg.viewBox.baseVal;
+    drag = { x: e.clientX, y: e.clientY, bx: b.x, by: b.y, bw: b.width, bh: b.height };
+    svg.style.cursor = "grabbing"; try { container.setPointerCapture(e.pointerId); } catch (_) {}
+  };
+  container.onpointermove = (e) => {
+    if (!drag) return;
+    const dx = (e.clientX - drag.x) / container.clientWidth * drag.bw;
+    const dy = (e.clientY - drag.y) / container.clientHeight * drag.bh;
+    set(drag.bx - dx, drag.by - dy, drag.bw, drag.bh);
+  };
+  const end = () => { drag = null; svg.style.cursor = "grab"; };
+  container.onpointerup = end; container.onpointerleave = end;
+  return { fit() { set(orig.x, orig.y, orig.w, orig.h); } };
 }
 
 // ---- router ----------------------------------------------------------------
