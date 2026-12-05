@@ -13,6 +13,11 @@ not invent engineering identities.
 
 from __future__ import annotations
 
+from .consistency import (
+    ConsistencyFinding,
+    ConsistencyReport,
+    run_consistency_checks,
+)
 from .link import (
     build_linked_model,
     build_model,
@@ -45,4 +50,7 @@ __all__ = [
     "infer_relationships",
     "build_linked_model",
     "ModelQuery",
+    "run_consistency_checks",
+    "ConsistencyReport",
+    "ConsistencyFinding",
 ]

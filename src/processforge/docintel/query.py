@@ -29,6 +29,7 @@ EQUIPMENT_TYPES = frozenset({
     EntityType.VESSEL,
     EntityType.TANK,
     EntityType.HEAT_EXCHANGER,
+    EntityType.COMPRESSOR,
 })
 
 

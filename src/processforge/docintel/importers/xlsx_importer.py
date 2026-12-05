@@ -63,7 +63,7 @@ _TYPE_KEYWORDS: list[tuple[str, EntityType]] = [
     ("exchanger", EntityType.HEAT_EXCHANGER),
     ("cooler", EntityType.HEAT_EXCHANGER),
     ("heater", EntityType.HEAT_EXCHANGER),
-    ("compressor", EntityType.EQUIPMENT),
+    ("compressor", EntityType.COMPRESSOR),
     ("valve", EntityType.VALVE),
     ("motor", EntityType.MOTOR),
 ]

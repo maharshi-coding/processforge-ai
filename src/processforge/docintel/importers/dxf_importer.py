@@ -59,6 +59,7 @@ _BLOCK_NAME_HINTS: list[tuple[str, EntityType]] = [
     ("DRUM", EntityType.VESSEL),
     ("COLUMN", EntityType.VESSEL),
     ("TANK", EntityType.TANK),
+    ("COMPRESSOR", EntityType.COMPRESSOR),
     ("MOTOR", EntityType.MOTOR),
     ("VALVE", EntityType.VALVE),
     ("INSTRUMENT", EntityType.INSTRUMENT),

@@ -55,6 +55,7 @@ class EntityType(str, Enum):
     VESSEL = "vessel"
     TANK = "tank"
     HEAT_EXCHANGER = "heat_exchanger"
+    COMPRESSOR = "compressor"
     PIPELINE = "pipeline"        # a process line / line-list entry
     VALVE = "valve"
     INSTRUMENT = "instrument"
