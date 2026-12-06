@@ -86,6 +86,57 @@ def build_sample_registers(path: str | Path) -> Path:
     return path
 
 
+def build_sample_connected_pid(path: str | Path) -> Path:
+    """A P&ID with real connectivity: P-101A on a suction and a discharge line.
+
+    The duty pump P-101A (insert at (10,10)) has a suction line from a plant feed
+    and a discharge line to vessel V-201 (insert at (30,20)); both line ends
+    coincide exactly with the insertion points, so connectivity recovery verifies
+    them. The discharge line carries the line number 6"-CS-1001.
+    """
+    import ezdxf
+
+    doc = ezdxf.new("R2010")
+    for layer in ("EQUIPMENT", "PIPING", "INSTRUMENTS", "TITLE"):
+        if layer not in doc.layers:
+            doc.layers.add(layer)
+
+    pump = doc.blocks.new(name="CENTRIFUGAL_PUMP")
+    pump.add_circle((0, 0), radius=1.0)
+    pump.add_attdef(tag="TAG", insert=(0, 1.5), dxfattribs={"height": 0.4})
+    vessel = doc.blocks.new(name="VESSEL")
+    vessel.add_lwpolyline([(0, 0), (2, 0), (2, 4), (0, 4), (0, 0)])
+    vessel.add_attdef(tag="TAG", insert=(0, 4.5), dxfattribs={"height": 0.4})
+    bubble = doc.blocks.new(name="INSTRUMENT_BUBBLE")
+    bubble.add_circle((0, 0), radius=0.6)
+    bubble.add_attdef(tag="TAG", insert=(0, 0.8), dxfattribs={"height": 0.3})
+    title = doc.blocks.new(name="TITLE_BLOCK")
+    title.add_lwpolyline([(0, 0), (10, 0), (10, 3), (0, 3), (0, 0)])
+    title.add_attdef(tag="REV", insert=(1, 1), dxfattribs={"height": 0.3})
+
+    msp = doc.modelspace()
+
+    def place(block, point, values, layer):
+        ref = msp.add_blockref(block, point, dxfattribs={"layer": layer})
+        ref.add_auto_attribs(values)
+        return ref
+
+    place("CENTRIFUGAL_PUMP", (10, 10), {"TAG": "P-101A"}, "EQUIPMENT")
+    place("VESSEL", (30, 20), {"TAG": "V-201"}, "EQUIPMENT")
+    place("INSTRUMENT_BUBBLE", (12, 14), {"TAG": "FT-100"}, "INSTRUMENTS")
+    place("TITLE_BLOCK", (0, 0), {"REV": "A"}, "TITLE")
+
+    # Suction line (plant feed -> P-101A) and discharge line (P-101A -> V-201).
+    msp.add_line((2, 10), (10, 10), dxfattribs={"layer": "PIPING"})
+    msp.add_line((10, 10), (30, 20), dxfattribs={"layer": "PIPING"})
+    # Line number placed on the discharge segment (at its midpoint (20,15)).
+    msp.add_text('6"-CS-1001', dxfattribs={"layer": "PIPING", "height": 0.5}).set_placement((20, 15))
+
+    path = Path(path)
+    doc.saveas(str(path))
+    return path
+
+
 def build_sample_equipment_csv(path: str | Path) -> Path:
     """Write a synthetic equipment-list CSV to ``path``."""
     import csv
@@ -120,6 +171,7 @@ def build_sample_tag_pdf(path: str | Path) -> Path:
 
 __all__ = [
     "build_sample_pid",
+    "build_sample_connected_pid",
     "build_sample_registers",
     "build_sample_equipment_csv",
     "build_sample_tag_pdf",
