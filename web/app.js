@@ -665,6 +665,7 @@ function renderProposalReview(out, proposalId, summary, pv) {
 
   for (const d of (pv.drawings || [])) out.append(renderDrawingPreview(d));
   for (const r of (pv.registers || [])) out.append(renderRegisterPreview(r));
+  for (const cp of (pv.connections || [])) out.append(renderConnectionProposal(cp));
 
   const applyCard = el(`<div class="card"><div class="btn-row"><button class="btn" id="dp-apply">Approve &amp; apply</button></div><div id="dp-apply-out"></div></div>`);
   out.append(applyCard);
@@ -720,6 +721,18 @@ function renderRegisterPreview(r) {
     card.append(el(`<div class="finding error"><div class="title">− ${esc(dc.sheet)}!${esc(dc.cell)}</div><div class="expl">removed: ${esc(dc.original)}</div></div>`));
   if (!(r.added_rows||[]).length && !(r.modified_cells||[]).length && !(r.deleted_cells||[]).length)
     card.append(el(`<div class="empty">No cell changes.</div>`));
+  return card;
+}
+
+function renderConnectionProposal(cp) {
+  const card = el(`<div class="card"><h2>Connections: ${esc(cp.standby_pump)} ↔ ${esc(cp.duty_pump)}</h2>
+    <p class="sub">${cp.complete ? "" : "Incomplete — requires engineering review. "}${esc(cp.reason || "")}</p></div>`);
+  for (const c of (cp.proposed_connections || []))
+    card.append(el(`<div class="finding warning"><div class="title">⚑ ${esc(c.role)} — ${esc(c.line_tag || c.line_handle)} <span class="mono" style="color:var(--muted)">${esc(c.status)}</span></div><div class="expl">${esc(c.note || "")}${c.to_equipment ? (" → " + esc(c.to_equipment)) : ""}</div></div>`));
+  if (!(cp.proposed_connections || []).length)
+    card.append(el(`<div class="empty">No connections proposed (insufficient connectivity).</div>`));
+  if (cp.missing_inputs && cp.missing_inputs.length)
+    card.append(el(`<div class="finding error"><div class="title">Missing design information (not invented)</div><div class="expl"><ul>${cp.missing_inputs.map(m => `<li>${esc(m)}</li>`).join("")}</ul></div></div>`));
   return card;
 }
 

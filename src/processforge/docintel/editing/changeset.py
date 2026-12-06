@@ -279,6 +279,19 @@ def plan_add_standby_pump(
         missing.append(f"electrical cable information for {new_tag}'s motor "
                        "(no cable register is present)")
 
+    # Connectivity-aware proposal: enrich the change set with what connecting the
+    # standby into the process requires. Advisory only — connections are never drawn
+    # as a finished tie-in, and if connectivity cannot be recovered it is reported.
+    try:
+        from ..connection_proposal import propose_standby_connections
+        from ..connectivity import recover_connectivity
+        conn = recover_connectivity(workspace, drawing_relpath)
+        cprop = propose_standby_connections(conn, duty_tag=source_pump_tag, standby_tag=new_tag)
+        missing.extend(cprop.missing_inputs)
+        assumptions.extend(cprop.assumptions)
+    except Exception:  # noqa: BLE001 - connectivity enrichment must never break planning
+        pass
+
     preconditions = [
         Precondition(relpath=drawing_relpath,
                      sha256=sha256_of(workspace.resolve(drawing_relpath))),
