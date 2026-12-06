@@ -180,9 +180,128 @@ def duplicate_block_reference(
     )
 
 
+def _open_for_edit(workspace, source_relpath: str, output_relpath: str,
+                   overwrite: bool, limits: ImportLimits | None):
+    """Resolve paths, enforce non-destructive output, and read the DXF for editing."""
+    limits = limits or ImportLimits()
+    src_path: Path = resolve_in_workspace(workspace, source_relpath)
+    check_size(src_path, limits)
+    try:
+        out_path: Path = workspace.resolve(output_relpath)
+    except Exception as exc:  # WorkspaceError
+        raise DrawingEditError(str(exc)) from exc
+    if out_path.resolve() == src_path.resolve() and not overwrite:
+        raise DrawingEditError("output path equals the source; refusing to overwrite the "
+                               "original drawing (pass overwrite=True to allow)")
+    if out_path.exists() and not overwrite:
+        raise DrawingEditError(f"output {output_relpath!r} already exists (pass overwrite=True)")
+
+    require_module("ezdxf")
+    import ezdxf
+    from ezdxf.lldxf.const import DXFError
+
+    try:
+        doc = ezdxf.readfile(str(src_path))
+    except (DXFError, OSError) as exc:
+        raise DrawingEditError(f"could not read DXF {source_relpath!r}: {exc}") from exc
+    return doc, doc.modelspace(), out_path
+
+
+def _save(doc, out_path: Path, output_relpath: str) -> None:
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        doc.saveas(str(out_path))
+    except OSError as exc:
+        raise DrawingEditError(f"could not write output DXF {output_relpath!r}: {exc}") from exc
+
+
+def _locate(doc, msp, handle, tag):
+    if handle:
+        ent = doc.entitydb.get(handle)
+        if ent is None or ent.dxftype() != "INSERT":
+            raise DrawingEditError(f"no block reference with handle {handle!r}")
+        return ent
+    if tag:
+        ins = _find_insert_by_tag(msp, tag)
+        if ins is None:
+            raise DrawingEditError(f"no block reference with tag {tag!r}")
+        return ins
+    raise DrawingEditError("provide source_tag or source_handle")
+
+
+def set_block_attribute(
+    workspace, source_relpath: str, output_relpath: str, *,
+    attribute: str, value: str,
+    source_handle: str | None = None, source_tag: str | None = None,
+    overwrite: bool = False, limits: ImportLimits | None = None,
+) -> DrawingEditResult:
+    """Modify one attribute (e.g. the TAG) of a block reference; write to a new file."""
+    doc, msp, out_path = _open_for_edit(workspace, source_relpath, output_relpath, overwrite, limits)
+    ins = _locate(doc, msp, source_handle, source_tag)
+    target = None
+    for att in ins.attribs:
+        if att.dxf.tag.casefold() == attribute.casefold():
+            target = att
+            break
+    if target is None:
+        raise DrawingEditError(f"block reference has no attribute {attribute!r}")
+    old = target.dxf.text
+    target.dxf.text = value
+    new_tag = value if attribute.upper() in _TAG_ATTR_KEYS else ""
+    _save(doc, out_path, output_relpath)
+    op = DrawingOperation(op="modify_attribute", source_handle=ins.dxf.handle,
+                          new_tag=new_tag, block=ins.dxf.name, layer=ins.dxf.layer,
+                          new_handle=ins.dxf.handle,
+                          detail=f"{attribute} {old!r} → {value!r}")
+    return DrawingEditResult(source_relpath=source_relpath, output_relpath=output_relpath,
+                             operations=[op], warnings=[])
+
+
+def move_entity(
+    workspace, source_relpath: str, output_relpath: str, *,
+    handle: str, dx: float, dy: float,
+    overwrite: bool = False, limits: ImportLimits | None = None,
+) -> DrawingEditResult:
+    """Translate an entity by (dx, dy); write to a new file."""
+    doc, msp, out_path = _open_for_edit(workspace, source_relpath, output_relpath, overwrite, limits)
+    ent = doc.entitydb.get(handle)
+    if ent is None:
+        raise DrawingEditError(f"no entity with handle {handle!r}")
+    try:
+        ent.translate(dx, dy, 0)
+    except (AttributeError, TypeError) as exc:
+        raise DrawingEditError(f"entity {ent.dxftype()} (handle {handle}) cannot be moved: {exc}") from exc
+    _save(doc, out_path, output_relpath)
+    op = DrawingOperation(op="move", source_handle=handle, new_handle=handle,
+                          detail=f"moved {ent.dxftype()} by ({dx}, {dy})")
+    return DrawingEditResult(source_relpath=source_relpath, output_relpath=output_relpath,
+                             operations=[op], warnings=[])
+
+
+def delete_entity(
+    workspace, source_relpath: str, output_relpath: str, *,
+    handle: str, overwrite: bool = False, limits: ImportLimits | None = None,
+) -> DrawingEditResult:
+    """Remove an entity by handle; write to a new file."""
+    doc, msp, out_path = _open_for_edit(workspace, source_relpath, output_relpath, overwrite, limits)
+    ent = doc.entitydb.get(handle)
+    if ent is None:
+        raise DrawingEditError(f"no entity with handle {handle!r}")
+    dxftype = ent.dxftype()
+    msp.delete_entity(ent)
+    _save(doc, out_path, output_relpath)
+    op = DrawingOperation(op="remove", source_handle=handle,
+                          detail=f"removed {dxftype} (handle {handle})")
+    return DrawingEditResult(source_relpath=source_relpath, output_relpath=output_relpath,
+                             operations=[op], warnings=[])
+
+
 __all__ = [
     "DrawingEditError",
     "DrawingEditResult",
     "DrawingOperation",
     "duplicate_block_reference",
+    "set_block_attribute",
+    "move_entity",
+    "delete_entity",
 ]

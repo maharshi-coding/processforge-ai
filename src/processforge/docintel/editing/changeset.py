@@ -81,6 +81,24 @@ def _run_operation(workspace, op: ChangeOperation, out_relpath: str):
             source_handle=op.params.get("source_handle"),
             offset=tuple(op.params.get("offset", (0.0, 10.0))),
             overwrite=True)
+    if op.kind == "dxf_set_attribute":
+        from .dxf_edit import set_block_attribute
+        return set_block_attribute(
+            workspace, op.source_relpath, out_relpath,
+            attribute=op.params["attribute"], value=op.params["value"],
+            source_handle=op.params.get("handle"), source_tag=op.params.get("tag"),
+            overwrite=True)
+    if op.kind == "dxf_move":
+        from .dxf_edit import move_entity
+        return move_entity(
+            workspace, op.source_relpath, out_relpath,
+            handle=op.params["handle"], dx=op.params["dx"], dy=op.params["dy"],
+            overwrite=True)
+    if op.kind == "dxf_delete":
+        from .dxf_edit import delete_entity
+        return delete_entity(
+            workspace, op.source_relpath, out_relpath,
+            handle=op.params["handle"], overwrite=True)
     if op.kind == "xlsx_append_row":
         from .xlsx_edit import append_register_row
         return append_register_row(

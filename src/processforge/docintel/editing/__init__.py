@@ -23,7 +23,10 @@ from .dxf_edit import (
     DrawingEditError,
     DrawingEditResult,
     DrawingOperation,
+    delete_entity,
     duplicate_block_reference,
+    move_entity,
+    set_block_attribute,
 )
 from .xlsx_edit import RegisterEditError, RegisterEditResult, append_register_row
 
@@ -33,6 +36,9 @@ __all__ = [
     "DrawingEditResult",
     "DrawingOperation",
     "duplicate_block_reference",
+    "set_block_attribute",
+    "move_entity",
+    "delete_entity",
     # XLSX
     "RegisterEditError",
     "RegisterEditResult",

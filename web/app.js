@@ -703,6 +703,10 @@ function renderDrawingPreview(d) {
   const added = card.querySelector("#dp-added");
   for (const a of (d.added || []))
     added.append(el(`<div class="finding info"><div class="title">+ ${esc(a.new_tag||"(entity)")} <span class="mono" style="color:var(--muted)">${esc(a.block||"")} · handle ${esc(a.new_handle||"")}</span></div><div class="expl">${esc(a.detail||"")}</div></div>`));
+  for (const a of (d.modified || []))
+    added.append(el(`<div class="finding warning"><div class="title">~ ${esc(a.new_tag||a.detail||"(entity)")} <span class="mono" style="color:var(--muted)">modified · handle ${esc(a.new_handle||"")}</span></div><div class="expl">${esc(a.detail||"")}</div></div>`));
+  for (const a of (d.removed || []))
+    added.append(el(`<div class="finding error"><div class="title">− ${esc(a.new_tag||a.detail||"(entity)")} <span class="mono" style="color:var(--muted)">removed · handle ${esc(a.new_handle||"")}</span></div><div class="expl">${esc(a.detail||"")}</div></div>`));
   if (d.warnings && d.warnings.length)
     added.append(el(`<div class="finding warning"><div class="title">Rendering notes</div><div class="expl">${esc(d.warnings.join(" · "))}</div></div>`));
   show("changes");
