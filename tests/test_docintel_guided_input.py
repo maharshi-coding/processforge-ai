@@ -87,6 +87,24 @@ def test_npsh_field_is_marked_unsupported():
     assert FIELD_CATALOG["npsh_margin"].unsupported is True
 
 
+def test_missing_required_is_reported_not_invented():
+    """A required field left blank is reported missing (keeps the proposal
+    incomplete) but is never an invalid submission and is never auto-filled."""
+    from processforge.docintel.guided_input import (
+        FieldSpec, FieldType, Requirement, RequirementSet,
+    )
+    req = RequirementSet(operation="demo", fields=[
+        FieldSpec(name="motor_tag", label="Motor tag", field_type=FieldType.TAG,
+                  requirement=Requirement.REQUIRED, pattern=r"[A-Za-z]{1,6}-?\d{1,5}[A-Za-z]?"),
+        FieldSpec(name="motor_speed", label="Speed", field_type=FieldType.NUMBER,
+                  requirement=Requirement.OPTIONAL, dimension=""),
+    ])
+    res = validate_inputs(req, {"motor_speed": "2950"})
+    assert res.ok                       # nothing invalid was submitted
+    assert res.missing_required == ["motor_tag"]   # the gap is reported, not filled
+    assert "motor_tag" not in res.by_name()
+
+
 def _standby_cs_marker():
     """A minimal object exposing the attributes requirements_for_change_set reads."""
     from processforge.docintel.editing.changeset import ChangeOperation, ChangeSet
