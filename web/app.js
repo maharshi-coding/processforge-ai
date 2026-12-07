@@ -504,6 +504,423 @@ views.status = async () => {
   c.append(checks);
 };
 
+// ---- documents (cross-document intelligence) -------------------------------
+const docState = { id: null, overview: null, plan: null };
+
+function fileToBase64(file) {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onerror = () => reject(new Error("cannot read file"));
+    r.onload = () => { const s = String(r.result); resolve(s.substring(s.indexOf(",") + 1)); };
+    r.readAsDataURL(file);
+  });
+}
+
+async function openDocProject(pid) {
+  docState.id = pid; docState.plan = null;
+  docState.overview = await api(`/api/doc-projects/${pid}`);
+}
+
+views.documents = async () => {
+  const c = $("#content"); c.innerHTML = "";
+  c.append(el(`<div><h1>Documents</h1><p class="sub">Import P&amp;ID drawings (DXF) and registers (XLSX); query them, check cross-document consistency, and let the local AI propose coordinated changes for your approval. Files stay on this machine.</p></div>`));
+
+  const create = el(`<div class="card"><h2>New document project</h2>
+    <div class="row"><div><label>Name</label><input id="dp-name" placeholder="e.g. Unit 100 package"/></div></div>
+    <div class="btn-row"><button class="btn" id="dp-create">Create</button></div></div>`);
+  c.append(create);
+  create.querySelector("#dp-create").onclick = async () => {
+    const name = create.querySelector("#dp-name").value.trim();
+    if (!name) return toast("Name required");
+    try { const p = await api("/api/doc-projects", { method: "POST", body: { name } });
+      await openDocProject(p.id); go("documents"); toast("Created " + p.id); }
+    catch (e) { toast(e.message); }
+  };
+
+  if (!docState.id) {
+    const list = el(`<div class="card"><h2>Document projects</h2><div class="list" id="dp-list"></div></div>`);
+    c.append(list);
+    const lst = list.querySelector("#dp-list");
+    let projects = [];
+    try { projects = (await api("/api/doc-projects")).doc_projects; } catch (e) { toast(e.message); }
+    if (!projects.length) lst.append(el(`<div class="empty">No document projects yet. Create one above.</div>`));
+    for (const p of projects) {
+      const row = el(`<div class="list-item"><div><b>${esc(p.name)}</b> <span class="mono" style="color:var(--muted)">${esc(p.id)}</span></div>
+        <div class="btn-row"><button class="btn secondary">Open</button></div></div>`);
+      row.querySelector("button").onclick = async () => { try { await openDocProject(p.id); go("documents"); } catch (e) { toast(e.message); } };
+      lst.append(row);
+    }
+    return;
+  }
+
+  await renderDocDetail(c);
+};
+
+async function renderDocDetail(c) {
+  const ov = docState.overview;
+  const head = el(`<div class="card"><div class="row" style="justify-content:space-between">
+    <div><h2 style="margin:0">${esc(ov.name)}</h2><span class="mono" style="color:var(--muted)">${esc(ov.id)}</span></div>
+    <div class="btn-row"><button class="btn secondary" id="dp-back">← All projects</button></div></div></div>`);
+  c.append(head);
+  head.querySelector("#dp-back").onclick = () => { docState.id = null; docState.overview = null; docState.plan = null; go("documents"); };
+
+  // Upload
+  const up = el(`<div class="card"><h2>Add document</h2>
+    <p class="sub">Supported: DXF drawings, XLSX registers. Macros are never executed; charts/images may not round-trip.</p>
+    <div class="btn-row"><input type="file" id="dp-file" accept=".dxf,.xlsx,.xlsm"/><button class="btn" id="dp-upload">Upload</button></div></div>`);
+  c.append(up);
+  up.querySelector("#dp-upload").onclick = async () => {
+    const f = up.querySelector("#dp-file").files[0];
+    if (!f) return toast("Choose a file first");
+    try {
+      const content_base64 = await fileToBase64(f);
+      const r = await api(`/api/doc-projects/${docState.id}/documents`, { method: "POST", body: { filename: f.name, content_base64 } });
+      toast(`Imported ${r.filename}: ${r.entities} entities`);
+      await openDocProject(docState.id); go("documents");
+    } catch (e) { toast(e.message); }
+  };
+
+  // Documents + counts
+  const docsCard = el(`<div class="card"><h2>Documents</h2><div class="list" id="dp-docs"></div>
+    <div class="kv" id="dp-counts" style="margin-top:12px"></div></div>`);
+  c.append(docsCard);
+  const dl = docsCard.querySelector("#dp-docs");
+  if (!ov.documents.length) dl.append(el(`<div class="empty">No documents yet — upload a DXF or XLSX above.</div>`));
+  for (const d of ov.documents) {
+    dl.append(el(`<div class="finding info"><div class="title">${esc(d.filename)} <span class="mono" style="color:var(--muted)">${esc(d.kind)}${d.revision?(" · rev "+esc(d.revision)):""}</span></div>${d.unsupported && d.unsupported.length?`<div class="expl">${esc(d.unsupported.join("; "))}</div>`:""}</div>`));
+  }
+  const k = docsCard.querySelector("#dp-counts");
+  for (const [label, val] of Object.entries(ov.counts))
+    k.append(el(`<span class="k">${esc(label)}</span><span>${esc(val)}</span>`));
+
+  // Consistency
+  const cons = ov.consistency;
+  const cc = el(`<div class="card"><h2>Cross-document consistency</h2>
+    <p class="sub">Status: <b>${esc(String(cons.completeness).toUpperCase())}</b> — ${cons.counts.error||0} error, ${cons.counts.warning||0} warning, ${cons.counts.info||0} info</p>
+    <div class="list" id="dp-cons"></div></div>`);
+  c.append(cc);
+  const cl = cc.querySelector("#dp-cons");
+  if (!cons.findings.length) cl.append(el(`<div class="empty">No inconsistencies found among the executed checks.</div>`));
+  for (const f of cons.findings)
+    cl.append(el(`<div class="finding ${f.severity==="error"?"error":(f.severity==="warning"?"warning":"info")}"><div class="title">${esc(f.title)}</div><div class="expl mono">${esc(f.check)}${f.entities&&f.entities.length?(" · "+esc(f.entities.join(", "))):""}</div></div>`));
+
+  // Propose a change (deterministic quick action + local AI)
+  const asst = el(`<div class="card"><h2>Propose a change</h2>
+    <p class="sub">Propose a coordinated change for review. Nothing is written until you approve. The proposal is held on the server and applied by id — the operations never round-trip through the browser.</p>
+    <div class="row">
+      <div><label>Duty pump tag</label><input id="dp-src" placeholder="P-101A"/></div>
+      <div><label>New standby tag</label><input id="dp-new" placeholder="P-101B"/></div>
+    </div>
+    <div class="btn-row"><button class="btn" id="dp-standby">Propose standby pump</button></div>
+    <div class="row" style="margin-top:14px">
+      <div><label>Rename equipment — current tag</label><input id="dp-ren-old" placeholder="P-101A"/></div>
+      <div><label>New tag</label><input id="dp-ren-new" placeholder="P-201A"/></div>
+    </div>
+    <div class="btn-row"><button class="btn secondary" id="dp-rename">Propose rename across documents</button></div>
+    <label style="margin-top:14px;display:block">Or ask the local AI</label>
+    <textarea id="dp-req" rows="2" placeholder="e.g. Add a standby pump P-101B alongside P-101A"></textarea>
+    <div class="btn-row"><button class="btn secondary" id="dp-plan">Plan with AI</button></div>
+    <div id="dp-proposal"></div></div>`);
+  c.append(asst);
+  const out = asst.querySelector("#dp-proposal");
+  asst.querySelector("#dp-standby").onclick = async () => {
+    const source_pump_tag = asst.querySelector("#dp-src").value.trim() || "P-101A";
+    const new_tag = asst.querySelector("#dp-new").value.trim() || "P-101B";
+    out.innerHTML = `<div class="sub">Preparing proposal…</div>`;
+    try {
+      const prop = await api(`/api/doc-projects/${docState.id}/proposals`, { method: "POST", body: { source_pump_tag, new_tag } });
+      await showProposal(out, prop.proposal_id, prop);
+    } catch (e) { out.innerHTML = ""; toast(e.message); }
+  };
+  asst.querySelector("#dp-rename").onclick = async () => {
+    const old_tag = asst.querySelector("#dp-ren-old").value.trim();
+    const new_tag = asst.querySelector("#dp-ren-new").value.trim();
+    if (!old_tag || !new_tag) return toast("Enter the current and new tag");
+    out.innerHTML = `<div class="sub">Finding every document that references ${esc(old_tag)}…</div>`;
+    try {
+      const prop = await api(`/api/doc-projects/${docState.id}/rename`, { method: "POST", body: { old_tag, new_tag } });
+      await showProposal(out, prop.proposal_id, prop);
+    } catch (e) { out.innerHTML = ""; toast(e.message); }
+  };
+  asst.querySelector("#dp-plan").onclick = async () => {
+    const request = asst.querySelector("#dp-req").value.trim();
+    if (!request) return toast("Enter a request");
+    out.innerHTML = `<div class="sub">Planning with the local model…</div>`;
+    try {
+      const plan = await api(`/api/doc-projects/${docState.id}/agent/plan`, { method: "POST", body: { request } });
+      if (!plan.proposal_id) {
+        out.innerHTML = `<div class="finding warning"><div class="title">No change proposed</div><div class="expl">${esc(plan.final_text || plan.provider_error || "The agent did not propose a change.")}</div></div>`;
+        return;
+      }
+      await showProposal(out, plan.proposal_id, plan);
+    } catch (e) { out.innerHTML = ""; toast(e.message); }
+  };
+}
+
+async function showProposal(out, proposalId, summary) {
+  out.innerHTML = `<div class="sub">Loading preview…</div>`;
+  let pv, reqs;
+  try { pv = await api(`/api/doc-projects/${docState.id}/proposals/${proposalId}/preview`); }
+  catch (e) { out.innerHTML = ""; return toast("preview: " + e.message); }
+  try { reqs = (summary && summary.requirements) || await api(`/api/doc-projects/${docState.id}/proposals/${proposalId}/requirements`); }
+  catch (_) { reqs = { fields: [] }; }
+  renderProposalReview(out, proposalId, summary, pv, reqs);
+}
+
+function renderProposalReview(out, proposalId, summary, pv, reqs) {
+  out.innerHTML = "";
+  const assume = (pv.assumptions || summary.assumptions || []).map(a => `<li>${esc(a)}</li>`).join("");
+  const missingList = (pv.missing_inputs || summary.missing_inputs || []);
+  const missing = missingList.map(m => `<li>${esc(m)}</li>`).join("");
+  const outputs = (pv.outputs || summary.outputs || []).map(o => `<code>${esc(o)}</code>`).join(" ");
+  const supersedes = summary.superseded_proposal_id || summary.supersedes;
+  out.append(el(`<div class="finding info" style="margin-top:12px">
+    <div class="title">Proposed: ${esc(pv.title || (summary.change_set && summary.change_set.title) || "change")} <span class="mono" style="color:var(--muted)">review required · ${esc(proposalId)}</span></div>
+    <div class="expl">
+      ${supersedes?`<div class="sub">Recomputed from supplied inputs — supersedes <span class="mono">${esc(supersedes)}</span>, which is no longer applicable.</div>`:""}
+      ${assume?`<b>Assumptions</b><ul>${assume}</ul>`:""}
+      ${missing?`<b>Missing information (not invented)</b><ul>${missing}</ul>`:"<div class=\"sub\">No outstanding missing information.</div>"}
+      <b>Files that will be written</b><div>${outputs || "<i>none</i>"}</div>
+    </div></div>`));
+
+  renderProvenance(out, summary.provided_inputs || (summary.change_set && summary.change_set.provided_inputs));
+  renderGeneratedRecords(out, summary.generated_records || (summary.change_set && summary.change_set.generated_records));
+  renderAffectedDocs(out, summary);
+  if ((reqs.fields || []).length)
+    renderGuidedForm(out, proposalId, reqs, missingList);
+
+  for (const d of (pv.drawings || [])) out.append(renderDrawingPreview(d));
+  for (const r of (pv.registers || [])) out.append(renderRegisterPreview(r));
+  for (const cp of (pv.connections || [])) out.append(renderConnectionProposal(cp));
+
+  const applyCard = el(`<div class="card"><div class="btn-row"><button class="btn" id="dp-apply">Approve &amp; apply</button></div><div id="dp-apply-out"></div></div>`);
+  out.append(applyCard);
+  applyCard.querySelector("#dp-apply").onclick = async () => {
+    const o = applyCard.querySelector("#dp-apply-out");
+    try {
+      const r = await api(`/api/doc-projects/${docState.id}/proposals/${proposalId}/apply`, { method: "POST", body: { confirm: true } });
+      if (!r.applied_ok) {
+        o.innerHTML = `<div class="finding error"><div class="title">Not applied${r.stale?" — stale (source changed)":""}</div><div class="expl">${esc(r.message||"nothing was written")}</div></div>`;
+        toast("Apply failed — nothing written"); return;
+      }
+      o.innerHTML = `<div class="finding info"><div class="title">Applied — ${r.outputs.length} document(s) written</div><div class="expl mono">${esc((r.outputs||[]).join(", "))}</div></div>`;
+      toast("Applied — revision files written");
+      await openDocProject(docState.id);
+    } catch (e) { toast(e.message); }
+  };
+}
+
+function renderProvenance(out, provided) {
+  if (!provided || !provided.length) return;
+  const card = el(`<div class="card"><h2>Engineer-supplied inputs</h2><div class="list" id="dp-prov"></div></div>`);
+  const list = card.querySelector("#dp-prov");
+  for (const p of provided) {
+    const prov = p.status === "approved_assumption" ? "approved assumption" : "user-provided";
+    const cls = p.status === "approved_assumption" ? "warning" : "info";
+    const u = p.unit ? (" " + p.unit) : "";
+    list.append(el(`<div class="finding ${cls}"><div class="title">${esc(p.label || p.name)}: ${esc(p.value)}${esc(u)} <span class="mono" style="color:var(--muted)">${esc(prov)}${p.unsupported ? " · not calculated by platform" : ""}</span></div></div>`));
+  }
+  out.append(card);
+}
+
+function provBadge(status) {
+  const label = { user_provided: "user-provided", approved_assumption: "approved assumption",
+    proposed_copy: "copied — review", derived: "derived", unknown: "unknown" }[status] || status;
+  const cls = status === "unknown" ? "muted" : "";
+  return `<span class="mono" style="color:var(--${cls || "text"},inherit)">${esc(label)}</span>`;
+}
+
+function renderGeneratedRecords(out, records) {
+  if (!records || !records.length) return;
+  const card = el(`<div class="card"><h2>New register rows — field provenance</h2>
+    <p class="sub">Every value written into a new row, with its source. Copied and inherited values are flagged for review; unsupplied technical attributes are left unknown, never invented or treated as verified.</p></div>`);
+  for (const rec of records) {
+    const rows = (rec.fields || []).map(f => {
+      const val = (f.value === "" || f.value == null) ? "<i>unknown</i>" : esc(f.value);
+      return `<tr><td class="mono">${esc(f.header)}</td><td>${val}</td><td>${provBadge(f.status)}</td><td class="mono" style="color:var(--muted)">${esc(f.source || "")}</td></tr>`;
+    }).join("");
+    card.append(el(`<div class="finding ${rec.record === "motor" ? "info" : "warning"}"><div class="title">${esc(rec.record)} row: ${esc(rec.tag)} <span class="mono" style="color:var(--muted)">${esc(rec.sheet || "")} · ${esc(rec.document || "")}</span></div><table class="diff"><tr><th>Field</th><th>Value</th><th>Provenance</th><th>Source</th></tr>${rows}</table></div>`));
+  }
+  out.append(card);
+}
+
+function renderAffectedDocs(out, summary) {
+  const ents = summary.affected_entities || (summary.change_set && summary.change_set.affected_entities) || [];
+  const subject = ents[0];
+  const card = el(`<div class="card"><h2>Affected documents</h2><div class="list" id="dp-dep"></div></div>`);
+  out.append(card);
+  const list = card.querySelector("#dp-dep");
+  const docs = summary.affected_documents || (summary.change_set && summary.change_set.affected_documents) || [];
+  if (docs.length)
+    list.append(el(`<div class="finding info"><div class="title">Documents in this change set</div><div class="expl mono">${esc(docs.join(", "))}</div></div>`));
+  if (!subject) return;
+  list.append(el(`<div class="sub" id="dp-dep-load">Discovering documents that depend on ${esc(subject)}…</div>`));
+  api(`/api/doc-projects/${docState.id}/dependents?tag=${encodeURIComponent(subject)}`).then(dep => {
+    const load = list.querySelector("#dp-dep-load"); if (load) load.remove();
+    const files = dep.affected_document_files || [];
+    if (!files.length) list.append(el(`<div class="empty">No other documents depend on ${esc(subject)}.</div>`));
+    for (const fobj of files) {
+      const recs = (dep.records || []).filter(r => r.document_id === fobj.document_id);
+      const detail = recs.map(r => `${esc(r.dependency)}${r.column_header ? (" · " + esc(r.column_header)) : ""} @ ${esc(r.location)}${r.editable ? "" : " (manual)"}`).join("; ");
+      const cls = recs.some(r => !r.editable) ? "warning" : "info";
+      list.append(el(`<div class="finding ${cls}"><div class="title">${esc(fobj.filename)} <span class="mono" style="color:var(--muted)">${esc(fobj.kind)}</span></div><div class="expl mono">${detail}</div></div>`));
+    }
+    for (const c of (dep.conflicts || []))
+      list.append(el(`<div class="finding error"><div class="title">Conflict — review required</div><div class="expl">${esc(c.reason)}</div></div>`));
+    for (const n of (dep.notes || []))
+      list.append(el(`<div class="finding warning"><div class="title">Note</div><div class="expl">${esc(n)}</div></div>`));
+  }).catch(() => { const load = list.querySelector("#dp-dep-load"); if (load) load.textContent = "Could not load dependents."; });
+}
+
+function renderGuidedForm(out, proposalId, reqs, missingList) {
+  const needed = (missingList || []).length;
+  const card = el(`<div class="card"><h2>Provide missing engineering information</h2>
+    <p class="sub">Supply what you can for <b>${esc(reqs.subject || "this change")}</b>.${needed ? "" : " Everything needed has been provided; you can still add or revise values."} Nothing is mandatory and nothing is invented — values you leave blank stay reported as missing. Tick “approved assumption” for a value you are approving as an engineering assumption rather than a confirmed fact, then recompute the proposal (this mints a new proposal and retires the current one).</p>
+    <div id="gi-fields"></div>
+    <div id="gi-errs"></div>
+    <div class="btn-row"><button class="btn" id="gi-recompute">Recompute proposal</button></div></div>`);
+  const f = card.querySelector("#gi-fields");
+  for (const fld of reqs.fields) {
+    const req = fld.requirement === "required" ? " · required" : " · optional";
+    const unit = fld.unit ? ` (${esc(fld.unit)})` : "";
+    const unsup = fld.unsupported ? ` · <span class="mono" style="color:var(--warn,#c90)">not calculated by platform</span>` : "";
+    const control = fld.field_type === "bool"
+      ? `<select class="gi-val"><option value="">—</option><option value="true">Yes / required</option><option value="false">No / not required</option></select>`
+      : `<input class="gi-val" placeholder="${esc(fld.help || "")}"/>`;
+    const unitInput = fld.dimension ? `<input class="gi-unit" style="max-width:90px" value="${esc(fld.unit)}" title="unit"/>` : ``;
+    const inheritable = ["motor_power", "motor_speed", "motor_voltage"].includes(fld.name);
+    const inheritCb = inheritable
+      ? `<label style="font-weight:normal;margin-top:4px;display:block"><input type="checkbox" class="gi-inherit-cb"/> inherit duty motor's value as an approved assumption (if left blank)</label>`
+      : "";
+    f.append(el(`<div class="gi-row" data-name="${esc(fld.name)}" style="margin:0 0 12px">
+      <label>${esc(fld.label)}${unit}<span class="mono" style="color:var(--muted)">${req}${unsup}</span></label>
+      <div class="row">${control}${unitInput}</div>
+      <label style="font-weight:normal;margin-top:4px"><input type="checkbox" class="gi-assume-cb"/> approved assumption</label>
+      ${inheritCb}
+    </div>`));
+  }
+  card.querySelector("#gi-recompute").onclick = async () => {
+    const inputs = {}, units = {}, approved = [], inherit = [];
+    card.querySelectorAll(".gi-row").forEach(row => {
+      const name = row.dataset.name;
+      const v = (row.querySelector(".gi-val").value || "").trim();
+      const inh = row.querySelector(".gi-inherit-cb");
+      if (!v) { if (inh && inh.checked) inherit.push(name); return; }
+      inputs[name] = v;
+      const u = row.querySelector(".gi-unit"); if (u && u.value.trim()) units[name] = u.value.trim();
+      if (row.querySelector(".gi-assume-cb").checked) approved.push(name);
+    });
+    const errs = card.querySelector("#gi-errs");
+    if (!Object.keys(inputs).length && !inherit.length) { errs.innerHTML = `<div class="finding warning"><div class="title">Nothing entered</div><div class="expl">Enter at least one value, or tick a value to inherit, to recompute.</div></div>`; return; }
+    errs.innerHTML = `<div class="sub">Validating and recomputing…</div>`;
+    try {
+      const rc = await api(`/api/doc-projects/${docState.id}/proposals/${proposalId}/recompute`, { method: "POST", body: { inputs, units, approved_assumptions: approved, inherit } });
+      if (!rc.ok) {
+        const g = rc.guided || {};
+        errs.innerHTML = `<div class="finding error"><div class="title">Validation failed — proposal unchanged</div><div class="expl"><ul>${(g.errors || ["invalid input"]).map(e => `<li>${esc(e)}</li>`).join("")}</ul></div></div>`;
+        return;
+      }
+      toast("Recomputed — new proposal for review");
+      await showProposal(out, rc.proposal_id, rc);
+    } catch (e) { errs.innerHTML = ""; toast(e.message); }
+  };
+  out.append(card);
+}
+
+function renderDrawingPreview(d) {
+  const card = el(`<div class="card"><h2>Drawing: ${esc(d.source_relpath)}</h2>
+    <div class="btn-row">
+      <button class="btn secondary" data-v="original">Original</button>
+      <button class="btn secondary" data-v="proposed">Proposed</button>
+      <button class="btn secondary" data-v="changes">Changes</button>
+      <button class="btn secondary" id="dp-fit">Fit</button>
+    </div>
+    <div class="svg-stage" id="svg-stage"></div>
+    <div class="list" id="dp-added" style="margin-top:10px"></div></div>`);
+  const stage = card.querySelector("#svg-stage");
+  const svgs = { original: d.original_svg, proposed: d.proposed_svg, changes: d.changes_svg };
+  let viewer = { fit() {} };
+  const show = (v) => { viewer = mountSvg(stage, svgs[v] || ""); };
+  card.querySelectorAll("button[data-v]").forEach(b => (b.onclick = () => show(b.dataset.v)));
+  card.querySelector("#dp-fit").onclick = () => viewer.fit();
+  const added = card.querySelector("#dp-added");
+  for (const a of (d.added || []))
+    added.append(el(`<div class="finding info"><div class="title">+ ${esc(a.new_tag||"(entity)")} <span class="mono" style="color:var(--muted)">${esc(a.block||"")} · handle ${esc(a.new_handle||"")}</span></div><div class="expl">${esc(a.detail||"")}</div></div>`));
+  for (const a of (d.modified || []))
+    added.append(el(`<div class="finding warning"><div class="title">~ ${esc(a.new_tag||a.detail||"(entity)")} <span class="mono" style="color:var(--muted)">modified · handle ${esc(a.new_handle||"")}</span></div><div class="expl">${esc(a.detail||"")}</div></div>`));
+  for (const a of (d.removed || []))
+    added.append(el(`<div class="finding error"><div class="title">− ${esc(a.new_tag||a.detail||"(entity)")} <span class="mono" style="color:var(--muted)">removed · handle ${esc(a.new_handle||"")}</span></div><div class="expl">${esc(a.detail||"")}</div></div>`));
+  if (d.warnings && d.warnings.length)
+    added.append(el(`<div class="finding warning"><div class="title">Rendering notes</div><div class="expl">${esc(d.warnings.join(" · "))}</div></div>`));
+  show("changes");
+  return card;
+}
+
+function renderRegisterPreview(r) {
+  const card = el(`<div class="card"><h2>Register: ${esc(r.source_relpath)}</h2></div>`);
+  for (const row of (r.added_rows || [])) {
+    const cells = Object.entries(row.cells || {}).map(([k, v]) => `<tr><td class="mono">${esc(k)}</td><td>${esc(v)}</td></tr>`).join("");
+    card.append(el(`<div class="finding info"><div class="title">+ Added row in ${esc(row.sheet)} (row ${esc(row.row)})</div><table class="diff">${cells}</table></div>`));
+  }
+  for (const m of (r.modified_cells || []))
+    card.append(el(`<div class="finding warning"><div class="title">~ ${esc(m.sheet)}!${esc(m.cell)} <span class="mono" style="color:var(--muted)">${esc(m.header)}</span></div><div class="expl">${esc(m.original)} → ${esc(m.proposed)}</div></div>`));
+  for (const dc of (r.deleted_cells || []))
+    card.append(el(`<div class="finding error"><div class="title">− ${esc(dc.sheet)}!${esc(dc.cell)}</div><div class="expl">removed: ${esc(dc.original)}</div></div>`));
+  if (!(r.added_rows||[]).length && !(r.modified_cells||[]).length && !(r.deleted_cells||[]).length)
+    card.append(el(`<div class="empty">No cell changes.</div>`));
+  return card;
+}
+
+function renderConnectionProposal(cp) {
+  const card = el(`<div class="card"><h2>Connections: ${esc(cp.standby_pump)} ↔ ${esc(cp.duty_pump)}</h2>
+    <p class="sub">${cp.complete ? "" : "Incomplete — requires engineering review. "}${esc(cp.reason || "")}</p></div>`);
+  for (const c of (cp.proposed_connections || []))
+    card.append(el(`<div class="finding warning"><div class="title">⚑ ${esc(c.role)} — ${esc(c.line_tag || c.line_handle)} <span class="mono" style="color:var(--muted)">${esc(c.status)}</span></div><div class="expl">${esc(c.note || "")}${c.to_equipment ? (" → " + esc(c.to_equipment)) : ""}</div></div>`));
+  if (!(cp.proposed_connections || []).length)
+    card.append(el(`<div class="empty">No connections proposed (insufficient connectivity).</div>`));
+  if (cp.missing_inputs && cp.missing_inputs.length)
+    card.append(el(`<div class="finding error"><div class="title">Missing design information (not invented)</div><div class="expl"><ul>${cp.missing_inputs.map(m => `<li>${esc(m)}</li>`).join("")}</ul></div></div>`));
+  return card;
+}
+
+// Lightweight SVG pan/zoom/fit by adjusting the viewBox (no dependencies).
+function mountSvg(container, svgString) {
+  container.innerHTML = svgString;
+  const svg = container.querySelector("svg");
+  if (!svg) { container.innerHTML = `<div class="empty">no drawing</div>`; return { fit() {} }; }
+  svg.setAttribute("width", "100%"); svg.setAttribute("height", "100%");
+  svg.style.display = "block"; svg.style.cursor = "grab";
+  let vb = svg.viewBox && svg.viewBox.baseVal && svg.viewBox.baseVal.width ? svg.viewBox.baseVal : null;
+  if (!vb) {
+    const w = parseFloat(svg.getAttribute("width")) || 1000, h = parseFloat(svg.getAttribute("height")) || 1000;
+    svg.setAttribute("viewBox", `0 0 ${w} ${h}`); vb = svg.viewBox.baseVal;
+  }
+  const orig = { x: vb.x, y: vb.y, w: vb.width, h: vb.height };
+  const set = (x, y, w, h) => svg.setAttribute("viewBox", `${x} ${y} ${w} ${h}`);
+  container.onwheel = (e) => {
+    e.preventDefault();
+    const b = svg.viewBox.baseVal, f = e.deltaY < 0 ? 0.85 : 1.18;
+    const mx = b.x + b.width * (e.offsetX / container.clientWidth);
+    const my = b.y + b.height * (e.offsetY / container.clientHeight);
+    set(mx - (mx - b.x) * f, my - (my - b.y) * f, b.width * f, b.height * f);
+  };
+  let drag = null;
+  container.onpointerdown = (e) => {
+    const b = svg.viewBox.baseVal;
+    drag = { x: e.clientX, y: e.clientY, bx: b.x, by: b.y, bw: b.width, bh: b.height };
+    svg.style.cursor = "grabbing"; try { container.setPointerCapture(e.pointerId); } catch (_) {}
+  };
+  container.onpointermove = (e) => {
+    if (!drag) return;
+    const dx = (e.clientX - drag.x) / container.clientWidth * drag.bw;
+    const dy = (e.clientY - drag.y) / container.clientHeight * drag.bh;
+    set(drag.bx - dx, drag.by - dy, drag.bw, drag.bh);
+  };
+  const end = () => { drag = null; svg.style.cursor = "grab"; };
+  container.onpointerup = end; container.onpointerleave = end;
+  return { fit() { set(orig.x, orig.y, orig.w, orig.h); } };
+}
+
 // ---- router ----------------------------------------------------------------
 function go(view) {
   state.view = view;

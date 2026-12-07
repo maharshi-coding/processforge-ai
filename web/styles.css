@@ -138,6 +138,14 @@ input[type="file"] { font-size: 13px; color: var(--muted); max-width: 260px; }
 .kv { display: grid; grid-template-columns: auto 1fr; gap: 4px 14px; font-size: 13px; }
 .kv .k { color: var(--muted); }
 code, .mono { font-family: var(--mono); font-size: 12px; }
+.svg-stage { height: 360px; border: 1px solid var(--border); border-radius: 8px;
+             overflow: hidden; background: #ffffff; touch-action: none; }
+.list-item { display: flex; align-items: center; justify-content: space-between;
+             gap: 10px; padding: 10px 14px; border: 1px solid var(--border);
+             border-radius: 8px; background: var(--panel-2); }
+table.diff { border-collapse: collapse; margin-top: 6px; font-size: 13px; }
+table.diff td { border: 1px solid var(--border); padding: 3px 10px; }
+table.diff td:first-child { color: var(--muted); }
 .note { font-size: 12px; color: var(--muted); background: var(--panel-2); border: 1px solid var(--border);
         border-radius: 8px; padding: 8px 12px; margin: 8px 0; }
 .toast {

@@ -17,6 +17,7 @@ from pydantic import BaseModel
 
 from .. import __version__
 from ..agent.orchestrator import AgentResult
+from .doc_service import DocumentService
 from .service import ProcessForgeService, ServiceError
 
 
@@ -41,6 +42,40 @@ class AgentApplyReq(BaseModel):
 
 class ImportProjectReq(BaseModel):
     content: str
+
+
+class DocProjectReq(BaseModel):
+    name: str
+
+
+class AddDocumentReq(BaseModel):
+    filename: str
+    content_base64: str
+
+
+class DocAgentPlanReq(BaseModel):
+    request: str
+
+
+class StandbyProposalReq(BaseModel):
+    source_pump_tag: str
+    new_tag: str
+
+
+class RenameProposalReq(BaseModel):
+    old_tag: str
+    new_tag: str
+
+
+class RecomputeReq(BaseModel):
+    inputs: dict = {}
+    units: dict = {}
+    approved_assumptions: list = []
+    inherit: list = []
+
+
+class ProposalApplyReq(BaseModel):
+    confirm: bool = False
 
 
 def _serialize_agent(result: AgentResult) -> dict:
@@ -180,6 +215,68 @@ def create_app(service: Optional[ProcessForgeService] = None) -> FastAPI:
         return _guard(lambda: service.agent_apply(
             project_id, req.proposals, request=req.request, approved=req.approved,
             base_revision=req.base_revision))
+
+    # -- document intelligence -------------------------------------------
+    doc_service = DocumentService(settings=service.settings)
+
+    @app.get("/api/doc-projects")
+    def list_doc_projects() -> dict:
+        return {"doc_projects": doc_service.list()}
+
+    @app.post("/api/doc-projects")
+    def create_doc_project(req: DocProjectReq) -> dict:
+        return _guard(lambda: doc_service.create(req.name))
+
+    @app.get("/api/doc-projects/{pid}")
+    def doc_overview(pid: str) -> dict:
+        return _guard(lambda: doc_service.overview(pid))
+
+    @app.post("/api/doc-projects/{pid}/documents")
+    def add_document(pid: str, req: AddDocumentReq) -> dict:
+        return _guard(lambda: doc_service.add_document(pid, req.filename, req.content_base64))
+
+    @app.get("/api/doc-projects/{pid}/entities")
+    def doc_entities(pid: str, type: Optional[str] = None, tag: Optional[str] = None) -> dict:
+        return _guard(lambda: doc_service.entities(pid, entity_type=type, tag=tag))
+
+    @app.get("/api/doc-projects/{pid}/consistency")
+    def doc_consistency(pid: str) -> dict:
+        return _guard(lambda: doc_service.consistency(pid))
+
+    @app.post("/api/doc-projects/{pid}/agent/plan")
+    def doc_agent_plan(pid: str, req: DocAgentPlanReq) -> dict:
+        return _guard(lambda: doc_service.agent_plan(pid, req.request))
+
+    @app.post("/api/doc-projects/{pid}/proposals")
+    def create_standby_proposal(pid: str, req: StandbyProposalReq) -> dict:
+        return _guard(lambda: doc_service.create_standby_proposal(
+            pid, req.source_pump_tag, req.new_tag))
+
+    @app.post("/api/doc-projects/{pid}/rename")
+    def create_rename_proposal(pid: str, req: RenameProposalReq) -> dict:
+        return _guard(lambda: doc_service.create_rename_proposal(pid, req.old_tag, req.new_tag))
+
+    @app.get("/api/doc-projects/{pid}/dependents")
+    def doc_dependents(pid: str, tag: str, change_type: str = "rename") -> dict:
+        return _guard(lambda: doc_service.dependents(pid, tag, change_type))
+
+    @app.get("/api/doc-projects/{pid}/proposals/{proposal_id}/requirements")
+    def proposal_requirements(pid: str, proposal_id: str) -> dict:
+        return _guard(lambda: doc_service.requirements(pid, proposal_id))
+
+    @app.post("/api/doc-projects/{pid}/proposals/{proposal_id}/recompute")
+    def recompute_proposal(pid: str, proposal_id: str, req: RecomputeReq) -> dict:
+        return _guard(lambda: doc_service.recompute_proposal(
+            pid, proposal_id, inputs=req.inputs, units=req.units,
+            approved_assumptions=req.approved_assumptions, inherit=req.inherit))
+
+    @app.get("/api/doc-projects/{pid}/proposals/{proposal_id}/preview")
+    def preview_proposal(pid: str, proposal_id: str) -> dict:
+        return _guard(lambda: doc_service.preview_proposal(pid, proposal_id))
+
+    @app.post("/api/doc-projects/{pid}/proposals/{proposal_id}/apply")
+    def apply_proposal(pid: str, proposal_id: str, req: ProposalApplyReq) -> dict:
+        return _guard(lambda: doc_service.apply_proposal(pid, proposal_id, req.confirm))
 
     # Static UI (served last so /api/* routes win).
     web = _web_dir()

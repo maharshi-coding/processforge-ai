@@ -1,0 +1,70 @@
+{
+  "deterministic_ms": {
+    "dxf_import": {
+      "median_ms": 42.31,
+      "min_ms": 40.58,
+      "reps": 7
+    },
+    "xlsx_import": {
+      "median_ms": 16.8,
+      "min_ms": 16.71,
+      "reps": 7
+    },
+    "csv_import": {
+      "median_ms": 1.91,
+      "min_ms": 1.84,
+      "reps": 7
+    },
+    "pdf_import": {
+      "median_ms": 9.79,
+      "min_ms": 9.11,
+      "reps": 7
+    },
+    "link_relationships": {
+      "median_ms": 0.94,
+      "min_ms": 0.92,
+      "reps": 7
+    },
+    "consistency": {
+      "median_ms": 0.19,
+      "min_ms": 0.18,
+      "reps": 7
+    },
+    "connectivity_recovery": {
+      "median_ms": 49.0,
+      "min_ms": 48.21,
+      "reps": 7
+    },
+    "dxf_to_svg": {
+      "median_ms": 80.47,
+      "min_ms": 74.75,
+      "reps": 7
+    },
+    "change_planning": {
+      "median_ms": 51.33,
+      "min_ms": 49.85,
+      "reps": 7
+    },
+    "visual_diff_preview": {
+      "median_ms": 480.33,
+      "min_ms": 471.02,
+      "reps": 5
+    },
+    "apply_change_set": {
+      "median_ms": 260.03,
+      "min_ms": 249.72,
+      "reps": 3
+    },
+    "python_peak_mib": 19.6
+  },
+  "qwen": {
+    "available": true,
+    "model": "qwen3.5:4b-q4_K_M",
+    "wall_seconds": 16.87,
+    "steps": 4,
+    "proposed": true,
+    "detail": "Ollama ready at http://127.0.0.1:11434, model 'qwen3.5:4b-q4_K_M' available"
+  },
+  "gpu": "NVIDIA GeForce RTX 3060 Laptop GPU, 4147 MiB, 6144 MiB, 92 %",
+  "ollama_ps": "NAME                 ID              SIZE      PROCESSOR    CONTEXT    RUNNER      UNTIL              \nqwen3.5:4b-q4_K_M    d8b0f5e9760c    3.1 GB    100% GPU     4096       llamacpp    4 minutes from now"
+}
