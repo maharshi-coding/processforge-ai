@@ -155,6 +155,67 @@ def test_fold_in_adds_motor_row_and_drops_motor_gap(workspace):
     assert _tag(import_document(workspace, "regs.xlsx"), "M-101B") is None
 
 
+def _motor_row_from(cs):
+    """The motor row dict written by the standby plan's register op, if any."""
+    for op in cs.operations:
+        if op.kind == "xlsx_append_rows":
+            for r in op.params["rows"]:
+                if r["sheet"] == "Motors":
+                    return r["values"]
+        if op.kind == "xlsx_append_row" and op.params.get("sheet") == "Motors":
+            return op.params["values"]
+    return None
+
+
+def test_unsupplied_motor_specs_are_not_inherited(workspace):
+    """INTEGRITY: supplying only the motor tag + power must NOT silently copy the
+    duty motor's RPM/voltage into the standby motor row as if they were facts."""
+    model = _linked(workspace)
+    req = requirements_for_change_set(plan_add_standby_pump(
+        workspace, model, source_pump_tag="P-101A", new_tag="P-101B",
+        drawing_relpath="unit.dxf"))
+    guided = validate_inputs(req, {"motor_tag": "M-101B", "motor_power": "15"},
+                             units={"motor_power": "kW"})
+    cs = plan_add_standby_pump(workspace, model, source_pump_tag="P-101A",
+                               new_tag="P-101B", drawing_relpath="unit.dxf", provided=guided)
+
+    row = _motor_row_from(cs)
+    assert row is not None
+    # Tag (user) and driven-equipment (derived) are written; supplied power too.
+    assert any("P-101B" == str(v) for v in row.values())      # driven equipment
+    assert any(str(v) in ("15", "15.0") for v in row.values())  # supplied rating
+    # The duty motor's RPM (2950) must NOT appear — it was not supplied.
+    assert "2950" not in {str(v).strip() for v in row.values()}
+
+    # Field-level provenance records RPM as unknown, not a verified value.
+    gen = [g for g in cs.generated_records if g.get("record") == "motor"]
+    assert gen, "a motor record's field provenance should be present"
+    fields = {f["header"].strip().casefold(): f for f in gen[0]["fields"]}
+    assert fields["rpm"]["status"] == "unknown" and not fields["rpm"]["value"]
+    # The driven-equipment is a deterministic derivation, the tag is user-provided.
+    assert fields["driven equipment"]["status"] == "derived"
+    assert fields["motor no"]["status"] == "user_provided"
+
+
+def test_inherited_spec_is_an_approved_assumption_with_source(workspace):
+    """An engineer may explicitly approve inheriting a duty-motor spec; it is then an
+    approved assumption carrying its source, never a silently verified value."""
+    model = _linked(workspace)
+    req = requirements_for_change_set(plan_add_standby_pump(
+        workspace, model, source_pump_tag="P-101A", new_tag="P-101B",
+        drawing_relpath="unit.dxf"))
+    guided = validate_inputs(req, {"motor_tag": "M-101B"})
+    cs = plan_add_standby_pump(workspace, model, source_pump_tag="P-101A",
+                               new_tag="P-101B", drawing_relpath="unit.dxf",
+                               provided=guided, inherit=["motor_speed"])
+    row = _motor_row_from(cs)
+    assert "2950" in {str(v).strip() for v in row.values()}   # the duty RPM, now inherited
+    gen = next(g for g in cs.generated_records if g["record"] == "motor")
+    rpm = next(f for f in gen["fields"] if f["header"].strip().casefold() == "rpm")
+    assert rpm["status"] == "approved_assumption"
+    assert "duty motor M-101A" in rpm["source"]
+
+
 def test_no_input_path_is_unchanged(workspace):
     """Without guided input the plan stays exactly the two-op form (no invention)."""
     model = _linked(workspace)

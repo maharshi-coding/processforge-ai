@@ -62,6 +62,13 @@ class ChangeSet(BaseModel):
     # its provenance (user-provided vs approved-assumption). Empty on a plain plan.
     provided_inputs: list[dict] = Field(default_factory=list)
     supersedes: str = ""      # proposal id this change set recomputes/replaces
+    # Per-field provenance of every attribute written into a NEW register row, so a
+    # reviewer sees the source of each value. Each entry: {record, tag, sheet,
+    # document, fields:[{header, value, status, source}]}. The ``status`` vocabulary:
+    #   user_provided | approved_assumption | proposed_copy | derived | unknown
+    # (proposed_copy = copied from a source record, pending engineer review; never a
+    # verified fact). Nothing is written as a verified value unless it is explicit.
+    generated_records: list[dict] = Field(default_factory=list)
 
 
 class ChangeApplyResult(BaseModel):
@@ -255,6 +262,7 @@ def plan_add_standby_pump(
     equipment_sheet: str = "Equipment",
     offset: tuple[float, float] = (0.0, 10.0),
     provided=None,
+    inherit=None,
 ) -> ChangeSet:
     """Plan a change set that adds a standby pump next to an existing duty pump.
 
@@ -291,6 +299,21 @@ def plan_add_standby_pump(
     for k in list(new_row.keys()):
         if "desc" in str(k).strip().casefold() and isinstance(new_row[k], str):
             new_row[k] = f"{new_row[k]} (standby)"
+
+    # Field-level provenance for the NEW equipment row: the tag is user-specified;
+    # every other column is copied from the duty pump and flagged as a proposed copy
+    # requiring review (never a verified fact).
+    equip_fields = []
+    for header, value in new_row.items():
+        if header == tag_header:
+            equip_fields.append({"header": str(header), "value": new_tag,
+                                 "status": "user_provided", "source": "engineer (requested tag)"})
+        else:
+            equip_fields.append({"header": str(header), "value": value,
+                                 "status": "proposed_copy",
+                                 "source": f"copied from duty pump {source_pump_tag} — review"})
+    generated_records = [{"record": "equipment", "tag": new_tag, "sheet": equipment_sheet,
+                          "document": equip_doc.relpath, "fields": equip_fields}]
 
     drawing_out = _default_output(drawing_relpath)
     register_out = _default_output(equip_doc.relpath)
@@ -343,11 +366,12 @@ def plan_add_standby_pump(
             model, q, source_pump_tag=source_pump_tag, new_tag=new_tag,
             equip_doc=equip_doc, equip_sheet=equipment_sheet, equip_row=new_row,
             equip_output=register_out, ops=ops, missing=missing,
-            assumptions=assumptions, provided=provided)
+            assumptions=assumptions, provided=provided, inherit=inherit)
         ops = fold["ops"]
         missing = fold["missing"]
         assumptions = fold["assumptions"]
         provided_dump = fold["provided_inputs"]
+        generated_records.extend(fold.get("generated_records", []))
         for tag in fold["extra_entities"]:
             if tag not in affected_entities:
                 affected_entities.append(tag)
@@ -373,6 +397,7 @@ def plan_add_standby_pump(
         missing_inputs=missing,
         assumptions=assumptions,
         provided_inputs=provided_dump,
+        generated_records=generated_records,
     )
 
 
@@ -417,17 +442,35 @@ def _satisfied(line_lower: str, has) -> bool:
     return False
 
 
+# Guided field name -> (header predicate, human label) for the motor row.
+_MOTOR_FIELD_HEADER = {
+    "motor_power": (lambda h: "rating" in h or "kw" in h or "power" in h, "power"),
+    "motor_speed": (lambda h: "rpm" in h or "speed" in h, "speed"),
+    "motor_voltage": (lambda h: "volt" in h or h == "v", "voltage"),
+}
+
+
 def _fold_guided_inputs(model, q, *, source_pump_tag, new_tag, equip_doc, equip_sheet,
-                        equip_row, equip_output, ops, missing, assumptions, provided):
-    """Fold validated guided inputs into a standby-pump plan. Pure/deterministic."""
+                        equip_row, equip_output, ops, missing, assumptions, provided, inherit=None):
+    """Fold validated guided inputs into a standby-pump plan. Pure/deterministic.
+
+    Builds the standby motor row WITHOUT silently copying the duty motor's design
+    attributes: only the tag (user-provided), the driven equipment (deterministically
+    derived from the standby link), values the engineer supplied, and values the
+    engineer explicitly chose to inherit as approved assumptions are written. Every
+    other technical attribute is left blank (unknown). Field-level provenance for the
+    written row is returned in ``generated_records``.
+    """
     vals = {v.name: v for v in provided.values if v.valid}
     has = lambda name: name in vals  # noqa: E731
+    inherit = set(inherit or [])
     provided_dump = [v.model_dump(mode="json") for v in provided.values if v.valid]
     assumptions = list(assumptions)
     ops = list(ops)
     extra_entities: list[str] = []
     extra_documents: list[str] = []
     extra_preconditions: list[str] = []
+    generated_records: list[dict] = []
 
     # --- authorised motor-list entry -------------------------------------
     motor_added = False
@@ -438,28 +481,51 @@ def _fold_guided_inputs(model, q, *, source_pump_tag, new_tag, equip_doc, equip_
         motor_doc, motor_sheet = (_motor_register_source(model, duty_motor)
                                   if duty_motor is not None else (None, None))
         if motor_doc is not None:
-            motor_row = dict((duty_motor.attributes.get("by_document") or {}).get(motor_doc.id, {}))
-            if motor_row:
-                tag_h = _header_for(motor_row,
+            duty_full = dict((duty_motor.attributes.get("by_document") or {}).get(motor_doc.id, {}))
+            if duty_full:
+                duty_cell = next((s.location for s in duty_motor.sources
+                                  if s.document_id == motor_doc.id), motor_sheet)
+                duty_src = f"duty motor {duty_motor.tag} ({duty_cell})"
+                tag_h = _header_for(duty_full,
                                     lambda h, v: str(v).strip().casefold() == (duty_motor.tag or "").casefold())
-                drv_h = _header_for(motor_row,
+                drv_h = _header_for(duty_full,
                                     lambda h, v: str(v).strip().casefold() == source_pump_tag.casefold())
-                if tag_h:
-                    motor_row[tag_h] = motor_tag
-                if drv_h:
-                    motor_row[drv_h] = new_tag
-                if has("motor_power"):
-                    rate_h = _header_for(motor_row, lambda h, v: "rating" in h or "kw" in h or "power" in h)
-                    if rate_h:
-                        motor_row[rate_h] = vals["motor_power"].value
-                if has("motor_speed"):
-                    rpm_h = _header_for(motor_row, lambda h, v: "rpm" in h or "speed" in h)
-                    if rpm_h:
-                        motor_row[rpm_h] = vals["motor_speed"].value
-                if has("motor_voltage"):
-                    v_h = _header_for(motor_row, lambda h, v: "volt" in h or h == "v")
-                    if v_h:
-                        motor_row[v_h] = vals["motor_voltage"].value
+
+                # Build the new row from scratch — no silent inheritance.
+                motor_row: dict = {}
+                fields: list[dict] = []
+                # Which guided field (if any) maps to each header.
+                supplied_h: dict[str, str] = {}
+                for fname, (pred, _label) in _MOTOR_FIELD_HEADER.items():
+                    h = _header_for(duty_full, lambda hh, v, p=pred: p(hh))
+                    if h:
+                        supplied_h[h] = fname
+
+                for header in duty_full:
+                    hl = str(header).strip().casefold()
+                    if tag_h and header == tag_h:
+                        motor_row[header] = motor_tag
+                        fields.append({"header": str(header), "value": motor_tag,
+                                       "status": "user_provided", "source": "engineer (motor tag)"})
+                    elif drv_h and header == drv_h:
+                        motor_row[header] = new_tag
+                        fields.append({"header": str(header), "value": new_tag, "status": "derived",
+                                       "source": f"driven by {new_tag} (standby of {source_pump_tag})"})
+                    elif header in supplied_h and has(supplied_h[header]):
+                        fv = vals[supplied_h[header]]
+                        motor_row[header] = fv.value
+                        fields.append({"header": str(header), "value": fv.value,
+                                       "status": fv.status.value, "source": "engineer (supplied)"})
+                    elif supplied_h.get(header) in inherit and str(duty_full[header]).strip():
+                        motor_row[header] = duty_full[header]
+                        fields.append({"header": str(header), "value": duty_full[header],
+                                       "status": "approved_assumption",
+                                       "source": f"inherited from {duty_src} (engineer-approved)"})
+                    else:
+                        # Left unknown: not supplied, not approved for inheritance.
+                        fields.append({"header": str(header), "value": "", "status": "unknown",
+                                       "source": f"{duty_src} has {duty_full[header]!r}"
+                                                 if str(duty_full[header]).strip() else ""})
 
                 if motor_doc.relpath == equip_doc.relpath:
                     # Same workbook: combine the equipment and motor rows into one
@@ -486,11 +552,15 @@ def _fold_guided_inputs(model, q, *, source_pump_tag, new_tag, equip_doc, equip_
                     extra_preconditions.append(motor_doc.relpath)
                     motor_added = True
                 extra_entities.append(motor_tag)
+                generated_records.append({"record": "motor", "tag": motor_tag, "sheet": motor_sheet,
+                                          "document": motor_doc.relpath, "fields": fields})
         if motor_added:
-            duty_motor_tag = duty_motor.tag if duty_motor is not None else "the duty motor"
-            assumptions.append(f"motor {motor_tag} for {new_tag} was supplied by the engineer and "
-                               f"folded into the motor list (user-provided); fields not supplied are "
-                               f"inherited from duty motor {duty_motor_tag} and must be verified")
+            unknown = [f["header"] for f in generated_records[-1]["fields"]
+                       if f["status"] == "unknown"]
+            note = (f" its {', '.join(unknown)} were not supplied and are left unknown "
+                    "(not inherited)") if unknown else ""
+            assumptions.append(f"motor {motor_tag} for {new_tag}: tag user-provided, driven "
+                               f"equipment derived;{note}")
         else:
             assumptions.append(f"motor {motor_tag} was supplied but no motor register row could be "
                                "located to record it in; add a motor register to persist it")
@@ -520,7 +590,8 @@ def _fold_guided_inputs(model, q, *, source_pump_tag, new_tag, equip_doc, equip_
 
     return {"ops": ops, "missing": kept, "assumptions": assumptions,
             "provided_inputs": provided_dump, "extra_entities": extra_entities,
-            "extra_documents": extra_documents, "extra_preconditions": extra_preconditions}
+            "extra_documents": extra_documents, "extra_preconditions": extra_preconditions,
+            "generated_records": generated_records}
 
 
 # ------------------------------------------------------------ rename propagation
