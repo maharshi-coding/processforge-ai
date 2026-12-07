@@ -257,6 +257,40 @@ def set_block_attribute(
                              operations=[op], warnings=[])
 
 
+def rename_block_tag(
+    workspace, source_relpath: str, output_relpath: str, *,
+    new_tag: str, source_handle: str | None = None, source_tag: str | None = None,
+    overwrite: bool = False, limits: ImportLimits | None = None,
+) -> DrawingEditResult:
+    """Rename a block reference's tag attribute (whatever its key is) to ``new_tag``.
+
+    Locates the block by handle or current tag, refuses a collision with an
+    existing tag, and sets the tag attribute to the new value. Writes a new file.
+    """
+    if not new_tag or not new_tag.strip():
+        raise DrawingEditError("new_tag must be a non-empty tag")
+    doc, msp, out_path = _open_for_edit(workspace, source_relpath, output_relpath, overwrite, limits)
+    ins = _locate(doc, msp, source_handle, source_tag)
+    if _find_insert_by_tag(msp, new_tag) is not None:
+        raise DrawingEditError(f"tag {new_tag!r} already exists in the drawing")
+    key = _tag_attr_key(ins)
+    old = ""
+    for att in ins.attribs:
+        if att.dxf.tag == key:
+            old = att.dxf.text
+            att.dxf.text = new_tag
+            break
+    else:
+        raise DrawingEditError("block reference has no tag attribute to rename")
+    _save(doc, out_path, output_relpath)
+    op = DrawingOperation(op="modify_attribute", source_handle=ins.dxf.handle,
+                          source_tag=old, new_tag=new_tag, block=ins.dxf.name,
+                          layer=ins.dxf.layer, new_handle=ins.dxf.handle,
+                          detail=f"tag {old!r} → {new_tag!r}")
+    return DrawingEditResult(source_relpath=source_relpath, output_relpath=output_relpath,
+                             operations=[op], warnings=[])
+
+
 def move_entity(
     workspace, source_relpath: str, output_relpath: str, *,
     handle: str, dx: float, dy: float,
@@ -302,6 +336,7 @@ __all__ = [
     "DrawingOperation",
     "duplicate_block_reference",
     "set_block_attribute",
+    "rename_block_tag",
     "move_entity",
     "delete_entity",
 ]

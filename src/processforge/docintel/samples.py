@@ -137,13 +137,18 @@ def build_sample_connected_pid(path: str | Path) -> Path:
     return path
 
 
-def build_sample_equipment_csv(path: str | Path) -> Path:
-    """Write a synthetic equipment-list CSV to ``path``."""
+def build_sample_equipment_csv(path: str | Path, *, service: str = "Crude feed") -> Path:
+    """Write a synthetic equipment-list CSV to ``path``.
+
+    ``service`` sets P-101A's Service value. Passing a value that differs from the
+    XLSX register (``"Crude feed"``) creates a deliberate cross-document conflict
+    for the conflict-detection demonstration.
+    """
     import csv
 
     rows = [
         ["Tag No", "Description", "Type", "Service"],
-        ["P-101A", "Crude Feed Pump", "Pump", "Crude feed"],
+        ["P-101A", "Crude Feed Pump", "Pump", service],
         ["V-201", "Surge Drum", "Vessel", "Feed surge"],
     ]
     p = Path(path)

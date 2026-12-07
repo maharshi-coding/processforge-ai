@@ -98,7 +98,8 @@ def _svg_highlighted(path: Path, handles: list[str]) -> str:
     return _svg_from_doc(doc)
 
 
-_DXF_OP_KINDS = {"dxf_duplicate_block", "dxf_set_attribute", "dxf_move", "dxf_delete"}
+_DXF_OP_KINDS = {"dxf_duplicate_block", "dxf_set_attribute", "dxf_move", "dxf_delete",
+                 "dxf_rename_tag"}
 
 
 def _entity_signature(ent) -> str:
@@ -169,6 +170,11 @@ def _apply_op(tmp, op, cur_name: str, out_name: str):
     if op.kind == "dxf_delete":
         from ..editing.dxf_edit import delete_entity
         return delete_entity(tmp, cur_name, out_name, handle=op.params["handle"], overwrite=True)
+    if op.kind == "dxf_rename_tag":
+        from ..editing.dxf_edit import rename_block_tag
+        return rename_block_tag(
+            tmp, cur_name, out_name, new_tag=op.params["new_tag"],
+            source_handle=op.params.get("handle"), source_tag=op.params.get("tag"), overwrite=True)
     raise ValueError(f"unsupported drawing op {op.kind!r}")
 
 

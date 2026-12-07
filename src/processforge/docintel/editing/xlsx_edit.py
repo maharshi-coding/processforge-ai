@@ -203,5 +203,91 @@ def append_register_rows(
         unmapped=all_unmapped, warnings=warnings)
 
 
+def set_cells(
+    workspace,
+    source_relpath: str,
+    output_relpath: str,
+    cells: list[dict],
+    *,
+    overwrite: bool = False,
+    limits: ImportLimits | None = None,
+) -> RegisterEditResult:
+    """Replace specific existing cells (for rename propagation); write a new file.
+
+    ``cells`` is a list of ``{"sheet", "row", "header", "value", "expect"}``. The
+    column is resolved by header text on the sheet's header row. Each edit is
+    applied only when the cell's current value matches ``expect`` (when given) — a
+    guard so a stale coordinate never overwrites an unrelated value. A non-matching
+    or unresolved cell is reported in ``warnings`` and skipped, never guessed.
+    """
+    limits = limits or ImportLimits()
+    src_path: Path = resolve_in_workspace(workspace, source_relpath)
+    check_size(src_path, limits)
+    if not cells:
+        raise RegisterEditError("no cells to set")
+
+    try:
+        out_path: Path = workspace.resolve(output_relpath)
+    except Exception as exc:
+        raise RegisterEditError(str(exc)) from exc
+    if out_path.resolve() == src_path.resolve() and not overwrite:
+        raise RegisterEditError("output path equals the source; refusing to overwrite the "
+                                "original register (pass overwrite=True to allow)")
+    if out_path.exists() and not overwrite:
+        raise RegisterEditError(f"output {output_relpath!r} already exists (pass overwrite=True)")
+
+    require_module("openpyxl")
+    import openpyxl
+
+    try:
+        wb = openpyxl.load_workbook(str(src_path))
+    except Exception as exc:  # noqa: BLE001
+        raise RegisterEditError(f"could not read XLSX {source_relpath!r}: {exc}") from exc
+
+    written: dict = {}
+    warnings: list[str] = ["openpyxl preserves cell values, styles, number formats and "
+                           "formulas; some drawing objects may not survive the round-trip"]
+    first_sheet = ""
+    first_row = 0
+    try:
+        for c in cells:
+            sheet_name = c["sheet"]
+            row = int(c["row"])
+            header = str(c["header"])
+            value = c["value"]
+            expect = c.get("expect")
+            if sheet_name not in wb.sheetnames:
+                warnings.append(f"sheet {sheet_name!r} not found; skipped")
+                continue
+            ws = wb[sheet_name]
+            _hr, headers = _find_headers(ws)
+            norm = {text.strip().casefold(): col for col, text in headers.items()}
+            col = norm.get(header.strip().casefold())
+            if col is None:
+                warnings.append(f"{sheet_name}: no column {header!r}; skipped")
+                continue
+            cell = ws.cell(row=row, column=col)
+            if expect is not None and str(cell.value).strip() != str(expect).strip():
+                warnings.append(f"{sheet_name}!{row}/{header}: current value "
+                                f"{cell.value!r} != expected {expect!r}; skipped (stale)")
+                continue
+            cell.value = value
+            written[f"{sheet_name}!{row}/{header}"] = value
+            if not first_sheet:
+                first_sheet, first_row = sheet_name, row
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        wb.save(str(out_path))
+    finally:
+        wb.close()
+
+    if not written:
+        raise RegisterEditError("no cells were written (all skipped); "
+                                f"details: {'; '.join(warnings[1:]) or 'none'}")
+    return RegisterEditResult(
+        source_relpath=source_relpath, output_relpath=output_relpath,
+        sheet=first_sheet, new_row=first_row, written=written,
+        unmapped=[], warnings=warnings)
+
+
 __all__ = ["RegisterEditError", "RegisterEditResult",
-           "append_register_row", "append_register_rows"]
+           "append_register_row", "append_register_rows", "set_cells"]

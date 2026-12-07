@@ -29,6 +29,13 @@ from .query import EQUIPMENT_TYPES
 from .model import EntityType
 
 
+# Free-text columns excluded from the attribute-conflict check (wording naturally
+# varies and is not a controlled engineering value).
+_CONFLICT_SKIP_HEADERS = frozenset({
+    "description", "desc", "remark", "remarks", "note", "notes", "comment", "comments",
+})
+
+
 class ConsistencyFinding(BaseModel):
     """One cross-document inconsistency, with evidence and a recommended action."""
 
@@ -272,6 +279,54 @@ class ConsistencyEngine:
         self._record("rotating_equipment_motor", "Rotating equipment has a motor record",
                      CheckStatus.FAILED if found else CheckStatus.PASSED)
 
+    def check_conflicting_attributes(self) -> None:
+        """The same entity must not carry conflicting values across documents.
+
+        For each entity recorded in two or more documents, compare the values of
+        each shared column (by normalised header). A column with two or more
+        distinct non-blank, non-formula values is a genuine cross-document conflict
+        — reported for engineer resolution, never resolved automatically. Free-text
+        columns (description/remarks/notes) are excluded to avoid false positives.
+        """
+        found = False
+        for e in self.model.entities:
+            by_doc = e.attributes.get("by_document")
+            if not isinstance(by_doc, dict) or len(by_doc) < 2:
+                continue
+            per_header: dict[str, dict[str, str]] = {}
+            for doc_id, bucket in by_doc.items():
+                if not isinstance(bucket, dict):
+                    continue
+                for header, value in bucket.items():
+                    h = str(header).strip().casefold()
+                    if h in _CONFLICT_SKIP_HEADERS or not h:
+                        continue
+                    sval = str(value).strip()
+                    if not sval or sval.startswith("="):
+                        continue  # blank or uncomputed formula: not a comparable value
+                    per_header.setdefault(h, {})[doc_id] = sval
+            for h, docvals in per_header.items():
+                if len(docvals) < 2:
+                    continue
+                distinct = {v.casefold(): v for v in docvals.values()}
+                if len(distinct) > 1:
+                    found = True
+                    self._add(ConsistencyFinding(
+                        check="conflicting_attribute_value", severity=Severity.ERROR,
+                        title=f"{e.tag or e.id}: conflicting '{h}' across documents",
+                        explanation=(f"{e.tag or 'this entity'} has different values for "
+                                     f"'{h}' in different documents: "
+                                     + ", ".join(sorted(distinct.values()))),
+                        entities=[e.tag] if e.tag else [e.id],
+                        documents=sorted(docvals.keys()),
+                        evidence={"header": h, "values_by_document": docvals},
+                        rule="an entity's attribute must agree across the documents that record it",
+                        recommendation=(f"reconcile '{h}' for {e.tag or 'this entity'} across its "
+                                        "documents; the platform will not choose a value")))
+        self._record("conflicting_attribute_value",
+                     "Entity attributes agree across documents",
+                     CheckStatus.FAILED if found else CheckStatus.PASSED)
+
     def check_motor_cable(self) -> None:
         """Motors should have cable information — only when a cable list exists."""
         if "cable_list" not in self.available:
@@ -308,6 +363,7 @@ class ConsistencyEngine:
         self.check_instruments_vs_index()
         self.check_duplicate_identifiers()
         self.check_conflicting_types()
+        self.check_conflicting_attributes()
         self.check_dangling_references(unresolved or [])
         self.check_rotating_equipment_motor()
         self.check_motor_cable()

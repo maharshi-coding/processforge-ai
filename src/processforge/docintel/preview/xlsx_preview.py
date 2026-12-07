@@ -20,7 +20,20 @@ from pydantic import BaseModel, Field
 
 from ...security.paths import Workspace
 from ..importers.base import ImportLimits, check_size, require_module, resolve_in_workspace
-from ..editing.xlsx_edit import append_register_row
+from ..editing.xlsx_edit import append_register_row, append_register_rows, set_cells
+
+_XLSX_OP_KINDS = {"xlsx_append_row", "xlsx_append_rows", "xlsx_set_cells"}
+
+
+def _apply_xlsx_op(tmp, op, cur_name: str, out_name: str):
+    if op.kind == "xlsx_append_row":
+        return append_register_row(tmp, cur_name, out_name, op.params["sheet"],
+                                   op.params["values"], overwrite=True)
+    if op.kind == "xlsx_append_rows":
+        return append_register_rows(tmp, cur_name, out_name, op.params["rows"], overwrite=True)
+    if op.kind == "xlsx_set_cells":
+        return set_cells(tmp, cur_name, out_name, op.params["cells"], overwrite=True)
+    raise ValueError(f"unsupported register op {op.kind!r}")
 
 
 class CellChange(BaseModel):
@@ -119,7 +132,7 @@ def preview_register_change(workspace, change_set, *, limits: ImportLimits | Non
     """Build an original-vs-proposed cell diff for the change set's register ops."""
     limits = limits or ImportLimits()
     require_module("openpyxl")
-    xlsx_ops = [o for o in change_set.operations if o.kind == "xlsx_append_row"]
+    xlsx_ops = [o for o in change_set.operations if o.kind in _XLSX_OP_KINDS]
     if not xlsx_ops:
         return []
 
@@ -138,8 +151,7 @@ def preview_register_change(workspace, change_set, *, limits: ImportLimits | Non
             cur = base
             for i, op in enumerate(ops):
                 out = f"_proposed_{i}{Path(base).suffix}"
-                append_register_row(tmp, cur, out, op.params["sheet"], op.params["values"],
-                                    overwrite=True)
+                _apply_xlsx_op(tmp, op, cur, out)
                 cur = out
             previews.append(_diff(source, _grid(tmp.root / base), _grid(tmp.root / cur)))
         finally:

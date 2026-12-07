@@ -103,6 +103,12 @@ def _run_operation(workspace, op: ChangeOperation, out_relpath: str):
         return delete_entity(
             workspace, op.source_relpath, out_relpath,
             handle=op.params["handle"], overwrite=True)
+    if op.kind == "dxf_rename_tag":
+        from .dxf_edit import rename_block_tag
+        return rename_block_tag(
+            workspace, op.source_relpath, out_relpath,
+            new_tag=op.params["new_tag"], source_handle=op.params.get("handle"),
+            source_tag=op.params.get("tag"), overwrite=True)
     if op.kind == "xlsx_append_row":
         from .xlsx_edit import append_register_row
         return append_register_row(
@@ -113,6 +119,11 @@ def _run_operation(workspace, op: ChangeOperation, out_relpath: str):
         return append_register_rows(
             workspace, op.source_relpath, out_relpath,
             op.params["rows"], overwrite=True)
+    if op.kind == "xlsx_set_cells":
+        from .xlsx_edit import set_cells
+        return set_cells(
+            workspace, op.source_relpath, out_relpath,
+            op.params["cells"], overwrite=True)
     raise ChangeSetError(f"unknown operation kind {op.kind!r}")
 
 
@@ -510,6 +521,97 @@ def _fold_guided_inputs(model, q, *, source_pump_tag, new_tag, equip_doc, equip_
             "extra_documents": extra_documents, "extra_preconditions": extra_preconditions}
 
 
+# ------------------------------------------------------------ rename propagation
+def plan_rename_equipment(
+    workspace,
+    model: EngineeringModel,
+    *,
+    old_tag: str,
+    new_tag: str,
+    title: str | None = None,
+) -> ChangeSet:
+    """Plan a change set that renames a confirmed equipment tag across documents.
+
+    Uses the deterministic dependency engine to find every record that depends on
+    ``old_tag`` — the entity's own identifier cells/blocks and every *confirmed*
+    reference to it (a motor's driven-equipment, a line's from/to) — and proposes
+    updating exactly those, and no others. A reference that merely contains the tag,
+    or a target this platform cannot structurally edit (free drawing text, a PDF
+    mention), is reported as a warning for manual handling, never silently changed.
+    Nothing is invented; a rename adds no engineering values.
+    """
+    q = ModelQuery(model)
+    subject = q.canonical(old_tag)
+    if subject is None:
+        raise ChangeSetError(f"{old_tag!r} is not a known entity in this project")
+    if not new_tag or not new_tag.strip():
+        raise ChangeSetError("new_tag is required")
+    if old_tag.casefold() == new_tag.casefold():
+        raise ChangeSetError("the new tag is the same as the old tag")
+    if q.canonical(new_tag) is not None:
+        raise ChangeSetError(f"{new_tag!r} already exists; choose a tag that is not in use")
+
+    from ..dependencies import ChangeType, EngineeringDependencies
+    dep = EngineeringDependencies(model).find_dependents(old_tag, ChangeType.RENAME)
+    if dep.conflicts:
+        raise ChangeSetError("; ".join(c.reason for c in dep.conflicts))
+
+    docs_meta = {d.id: d for d in model.documents}
+    dxf_docs: dict[str, object] = {}
+    xlsx_cells: dict[str, list[dict]] = {}
+    for r in dep.editable_records():
+        doc = docs_meta.get(r.document_id)
+        if doc is None:
+            continue
+        if r.kind == "dxf" and r.handle:
+            dxf_docs.setdefault(doc.relpath, r)
+        elif r.kind == "xlsx" and r.sheet and r.row and r.column_header:
+            xlsx_cells.setdefault(doc.relpath, []).append(
+                {"sheet": r.sheet, "row": r.row, "header": r.column_header,
+                 "value": new_tag, "expect": r.current_value})
+
+    ops: list[ChangeOperation] = []
+    affected_documents: list[str] = []
+    precondition_relpaths: list[str] = []
+    for relpath, _rec in dxf_docs.items():
+        out = _default_output(relpath)
+        ops.append(ChangeOperation(
+            kind="dxf_rename_tag", source_relpath=relpath, output_relpath=out,
+            params={"tag": old_tag, "new_tag": new_tag},
+            description=f"rename {old_tag} → {new_tag} on {relpath}"))
+        affected_documents += [relpath, out]
+        precondition_relpaths.append(relpath)
+    for relpath, cells in xlsx_cells.items():
+        out = _default_output(relpath)
+        ops.append(ChangeOperation(
+            kind="xlsx_set_cells", source_relpath=relpath, output_relpath=out,
+            params={"cells": cells},
+            description=f"update {len(cells)} reference(s) to {old_tag} → {new_tag} in {relpath}"))
+        affected_documents += [relpath, out]
+        precondition_relpaths.append(relpath)
+
+    if not ops:
+        raise ChangeSetError(
+            f"no structurally editable records reference {old_tag}; nothing to propagate "
+            f"(dependents found: {len(dep.records)})")
+
+    preconditions = [Precondition(relpath=r, sha256=sha256_of(workspace.resolve(r)))
+                     for r in precondition_relpaths]
+    assumptions = [f"only records whose value exactly matches {old_tag} are updated to {new_tag}; "
+                   "unrelated references are left untouched"]
+    return ChangeSet(
+        title=title or f"Rename {old_tag} → {new_tag}",
+        requested_change=f"Rename equipment {old_tag} to {new_tag} across linked documents",
+        operations=ops,
+        preconditions=preconditions,
+        affected_documents=affected_documents,
+        affected_entities=[old_tag, new_tag],
+        missing_inputs=[],           # a rename invents nothing
+        assumptions=assumptions,
+        warnings=list(dep.notes),
+    )
+
+
 __all__ = [
     "ChangeSetError",
     "Precondition",
@@ -519,4 +621,5 @@ __all__ = [
     "apply_change_set",
     "check_preconditions",
     "plan_add_standby_pump",
+    "plan_rename_equipment",
 ]
