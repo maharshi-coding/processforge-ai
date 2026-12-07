@@ -62,6 +62,17 @@ class StandbyProposalReq(BaseModel):
     new_tag: str
 
 
+class RenameProposalReq(BaseModel):
+    old_tag: str
+    new_tag: str
+
+
+class RecomputeReq(BaseModel):
+    inputs: dict = {}
+    units: dict = {}
+    approved_assumptions: list = []
+
+
 class ProposalApplyReq(BaseModel):
     confirm: bool = False
 
@@ -239,6 +250,24 @@ def create_app(service: Optional[ProcessForgeService] = None) -> FastAPI:
     def create_standby_proposal(pid: str, req: StandbyProposalReq) -> dict:
         return _guard(lambda: doc_service.create_standby_proposal(
             pid, req.source_pump_tag, req.new_tag))
+
+    @app.post("/api/doc-projects/{pid}/rename")
+    def create_rename_proposal(pid: str, req: RenameProposalReq) -> dict:
+        return _guard(lambda: doc_service.create_rename_proposal(pid, req.old_tag, req.new_tag))
+
+    @app.get("/api/doc-projects/{pid}/dependents")
+    def doc_dependents(pid: str, tag: str, change_type: str = "rename") -> dict:
+        return _guard(lambda: doc_service.dependents(pid, tag, change_type))
+
+    @app.get("/api/doc-projects/{pid}/proposals/{proposal_id}/requirements")
+    def proposal_requirements(pid: str, proposal_id: str) -> dict:
+        return _guard(lambda: doc_service.requirements(pid, proposal_id))
+
+    @app.post("/api/doc-projects/{pid}/proposals/{proposal_id}/recompute")
+    def recompute_proposal(pid: str, proposal_id: str, req: RecomputeReq) -> dict:
+        return _guard(lambda: doc_service.recompute_proposal(
+            pid, proposal_id, inputs=req.inputs, units=req.units,
+            approved_assumptions=req.approved_assumptions))
 
     @app.get("/api/doc-projects/{pid}/proposals/{proposal_id}/preview")
     def preview_proposal(pid: str, proposal_id: str) -> dict:

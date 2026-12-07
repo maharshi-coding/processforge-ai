@@ -122,6 +122,80 @@ def test_apply_rejects_stale_source(client, tmp_path, settings):
     assert not (docdir / "proposed" / "unit_rev.dxf").exists()  # nothing written
 
 
+# -- guided missing-information workflow --------------------------------------
+def test_requirements_endpoint_lists_fields(client, tmp_path):
+    pid = _project_with_docs(client, tmp_path)
+    proposal_id = client.post(f"/api/doc-projects/{pid}/proposals",
+                              json={"source_pump_tag": "P-101A", "new_tag": "P-101B"}).json()["proposal_id"]
+    req = client.get(f"/api/doc-projects/{pid}/proposals/{proposal_id}/requirements").json()
+    names = {f["name"] for f in req["fields"]}
+    assert {"motor_tag", "motor_power", "cable_ref", "pipe_size"} <= names
+    assert req["subject"] == "P-101B"
+
+
+def test_recompute_mints_new_proposal_and_invalidates_old(client, tmp_path, settings):
+    pid = _project_with_docs(client, tmp_path)
+    old = client.post(f"/api/doc-projects/{pid}/proposals",
+                      json={"source_pump_tag": "P-101A", "new_tag": "P-101B"}).json()["proposal_id"]
+
+    rc = client.post(f"/api/doc-projects/{pid}/proposals/{old}/recompute",
+                     json={"inputs": {"motor_tag": "M-101B", "motor_power": "15", "motor_speed": "2950"},
+                           "units": {"motor_power": "kW"}}).json()
+    assert rc["ok"] is True and rc["recomputed"] is True
+    new = rc["proposal_id"]
+    assert new != old and rc["superseded_proposal_id"] == old
+    assert "motor record" not in " ".join(rc["missing_inputs"]).lower()
+    assert any(p["name"] == "motor_tag" for p in rc["provided_inputs"])
+
+    # The old proposal is no longer applicable; the new one applies with the motor row.
+    assert client.post(f"/api/doc-projects/{pid}/proposals/{old}/apply",
+                       json={"confirm": True}).status_code == 400
+    applied = client.post(f"/api/doc-projects/{pid}/proposals/{new}/apply",
+                          json={"confirm": True}).json()
+    assert applied["applied_ok"] is True
+
+
+def test_recompute_invalid_input_keeps_proposal(client, tmp_path):
+    pid = _project_with_docs(client, tmp_path)
+    old = client.post(f"/api/doc-projects/{pid}/proposals",
+                      json={"source_pump_tag": "P-101A", "new_tag": "P-101B"}).json()["proposal_id"]
+    rc = client.post(f"/api/doc-projects/{pid}/proposals/{old}/recompute",
+                     json={"inputs": {"motor_power": "-5"}, "units": {"motor_power": "kW"}}).json()
+    assert rc["ok"] is False and rc["recomputed"] is False
+    # The original proposal is untouched and still previewable.
+    assert client.get(f"/api/doc-projects/{pid}/proposals/{old}/preview").status_code == 200
+
+
+# -- rename propagation + dependency discovery --------------------------------
+def test_rename_proposal_apply(client, tmp_path, settings):
+    pid = _project_with_docs(client, tmp_path)
+    prop = client.post(f"/api/doc-projects/{pid}/rename",
+                       json={"old_tag": "P-101A", "new_tag": "P-201A"}).json()
+    proposal_id = prop["proposal_id"]
+    pv = client.get(f"/api/doc-projects/{pid}/proposals/{proposal_id}/preview").json()
+    assert any(c["proposed"] == "P-201A" for c in pv["registers"][0]["modified_cells"])
+
+    applied = client.post(f"/api/doc-projects/{pid}/proposals/{proposal_id}/apply",
+                          json={"confirm": True}).json()
+    assert applied["applied_ok"] is True
+    docdir = settings.workspace_root / "docprojects" / pid
+    assert (docdir / "proposed" / "unit_rev.dxf").exists()
+
+
+def test_rename_rejects_existing_target(client, tmp_path):
+    pid = _project_with_docs(client, tmp_path)
+    assert client.post(f"/api/doc-projects/{pid}/rename",
+                       json={"old_tag": "P-101A", "new_tag": "V-201"}).status_code == 400
+
+
+def test_dependents_endpoint(client, tmp_path):
+    pid = _project_with_docs(client, tmp_path)
+    dep = client.get(f"/api/doc-projects/{pid}/dependents", params={"tag": "P-101A"}).json()
+    kinds = {r["dependency"] for r in dep["records"]}
+    assert "direct" in kinds and "reference" in kinds
+    assert dep["affected_document_files"]
+
+
 def test_tampered_payload_cannot_apply(client, tmp_path):
     """The old change-set apply path is gone; apply is only by server-held id."""
     pid = _project_with_docs(client, tmp_path)

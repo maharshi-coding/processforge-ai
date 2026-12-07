@@ -22,12 +22,15 @@ from ..ai import select_provider
 from ..config import Settings, get_settings
 from ..docintel.agent import DocumentAgent, DocumentSession
 from ..docintel.consistency import run_consistency_checks
+from ..docintel.dependencies import ChangeType, EngineeringDependencies
 from ..docintel.editing.changeset import (
     ChangeSet,
     ChangeSetError,
     apply_change_set,
     plan_add_standby_pump,
+    plan_rename_equipment,
 )
+from ..docintel.guided_input import requirements_for_change_set, validate_inputs
 from ..docintel.importers import (
     DocumentImportError,
     ImportLimits,
@@ -243,14 +246,26 @@ class DocumentService:
                     return doc.relpath
         return None
 
+    def _invalidate_proposal(self, pid: str, proposal_id: str) -> None:
+        (self._proposals_dir(pid) / f"{Path(proposal_id).name}.json").unlink(missing_ok=True)
+
+    def _requirements_payload(self, cs: ChangeSet) -> dict:
+        req = requirements_for_change_set(cs)
+        return {"operation": req.operation, "subject": req.subject,
+                "fields": [f.model_dump(mode="json") for f in req.fields]}
+
     def _proposal_response(self, pid: str, cs: ChangeSet) -> dict:
         proposal_id = self._store_proposal(pid, cs)
         return {
             "proposal_id": proposal_id,
+            "supersedes": cs.supersedes,
             "change_set": cs.model_dump(mode="json"),
             "affected_entities": cs.affected_entities,
+            "affected_documents": cs.affected_documents,
             "assumptions": cs.assumptions,
             "missing_inputs": cs.missing_inputs,
+            "provided_inputs": cs.provided_inputs,
+            "requirements": self._requirements_payload(cs),
             "outputs": [o.output_relpath for o in cs.operations],
             "note": "proposal only — review the preview, then apply by proposal_id with confirm",
         }
@@ -270,6 +285,91 @@ class DocumentService:
         except ChangeSetError as exc:
             raise ServiceError(str(exc)) from exc
         return self._proposal_response(pid, cs)
+
+    def create_rename_proposal(self, pid: str, old_tag: str, new_tag: str) -> dict:
+        if not old_tag or not new_tag:
+            raise ServiceError("old_tag and new_tag are required")
+        session = self._session(pid)
+        try:
+            cs = plan_rename_equipment(session.workspace, session.model,
+                                       old_tag=old_tag, new_tag=new_tag)
+        except ChangeSetError as exc:
+            raise ServiceError(str(exc)) from exc
+        return self._proposal_response(pid, cs)
+
+    # -- cross-document dependencies --------------------------------------
+    def dependents(self, pid: str, tag: str, change_type: str = "rename") -> dict:
+        if not tag:
+            raise ServiceError("tag is required")
+        session = self._session(pid)
+        try:
+            ct = ChangeType(change_type)
+        except ValueError as exc:
+            raise ServiceError(f"unknown change_type {change_type!r}") from exc
+        dep = EngineeringDependencies(session.model).find_dependents(tag, ct)
+        docs = {d.id: d for d in session.model.documents}
+        payload = dep.model_dump(mode="json")
+        # Attach filenames for the affected-documents panel.
+        payload["affected_document_files"] = [
+            {"document_id": did, "filename": docs[did].filename if did in docs else did,
+             "kind": docs[did].kind.value if did in docs else ""}
+            for did in dep.documents]
+        return payload
+
+    # -- guided missing-information workflow ------------------------------
+    def requirements(self, pid: str, proposal_id: str) -> dict:
+        cs = self._load_proposal(pid, proposal_id)
+        return {"proposal_id": proposal_id, **self._requirements_payload(cs)}
+
+    def recompute_proposal(self, pid: str, proposal_id: str, *, inputs: dict,
+                           units: Optional[dict] = None,
+                           approved_assumptions: Optional[list] = None) -> dict:
+        """Validate engineer-supplied inputs and recompute the proposal under a new id.
+
+        On any invalid or unknown value, nothing is changed: the errors are returned
+        and the original proposal stays applicable. On success a new proposal is
+        stored, the old one is invalidated (so a stale approval cannot be replayed),
+        and the rebuilt proposal — with provenance and a refreshed consistency
+        snapshot — is returned for review.
+        """
+        cs_old = self._load_proposal(pid, proposal_id)
+        dup = next((o for o in cs_old.operations if o.kind == "dxf_duplicate_block"), None)
+        if dup is None:
+            raise ServiceError("guided recompute applies to standby-pump proposals only")
+        source_pump = dup.params.get("source_tag") or (
+            cs_old.affected_entities[0] if cs_old.affected_entities else "")
+        new_tag = dup.params.get("new_tag") or (
+            cs_old.affected_entities[1] if len(cs_old.affected_entities) > 1 else "")
+        drawing = dup.source_relpath
+
+        session = self._session(pid)
+        req = requirements_for_change_set(cs_old)
+        guided = validate_inputs(req, inputs or {}, units=units or {},
+                                 approved_assumptions=approved_assumptions or [])
+        if not guided.ok:
+            # Validation failed — do not touch the existing proposal.
+            return {"ok": False, "proposal_id": proposal_id, "recomputed": False,
+                    "guided": guided.model_dump(mode="json"),
+                    "requirements": self._requirements_payload(cs_old),
+                    "message": "validation failed; the existing proposal is unchanged"}
+
+        try:
+            cs_new = plan_add_standby_pump(
+                session.workspace, session.model, source_pump_tag=source_pump,
+                new_tag=new_tag, drawing_relpath=drawing, provided=guided)
+        except ChangeSetError as exc:
+            raise ServiceError(str(exc)) from exc
+        cs_new.supersedes = proposal_id
+        self._invalidate_proposal(pid, proposal_id)   # old proposal no longer applicable
+        report = run_consistency_checks(session.model, session.links.unresolved)
+        out = self._proposal_response(pid, cs_new)
+        out.update({
+            "ok": True, "recomputed": True, "superseded_proposal_id": proposal_id,
+            "guided": guided.model_dump(mode="json"),
+            "consistency": {"completeness": report.completeness.value,
+                            "counts": report.counts()},
+        })
+        return out
 
     # -- agent --------------------------------------------------------------
     def agent_plan(self, pid: str, request: str) -> dict:
