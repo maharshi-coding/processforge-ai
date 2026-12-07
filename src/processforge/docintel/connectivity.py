@@ -63,7 +63,14 @@ class Connection(BaseModel):
     y: float
     equipment_tag: str = ""
     equipment_handle: str = ""
+    # ``verified`` means geometric endpoint coincidence only (the line end sits on
+    # the equipment's insertion point within tol). It is necessary but NOT
+    # sufficient for an engineering-confirmed physical connection: that would need
+    # source conventions, flow direction and tie-in detail this platform does not
+    # assert from geometry, so ``engineering_confirmed`` is never set True here.
     verified: bool = False
+    engineering_confirmed: bool = False
+    basis: str = ""               # why the connection is classified as it is
     distance: float = 0.0
     status: str = "connected"     # "connected" | "candidate" | "ambiguous" | "free"
     reason: str = ""
@@ -95,6 +102,14 @@ class ConnectivityModel(BaseModel):
     def lines_for(self, tag: str) -> list[LineSegment]:
         handles = {c.line_handle for c in self.connections_for(tag)}
         return [ln for ln in self.lines if ln.handle in handles]
+
+    def verified_connections(self) -> list[Connection]:
+        """Geometric endpoint-coincidence connections (not engineering-confirmed)."""
+        return [c for c in self.connections if c.verified]
+
+    def engineering_confirmed_connections(self) -> list[Connection]:
+        """Connections asserted as engineering-confirmed — none from geometry alone."""
+        return [c for c in self.connections if c.engineering_confirmed]
 
 
 def _dist(ax: float, ay: float, bx: float, by: float) -> float:
@@ -196,7 +211,9 @@ def recover_connectivity(
             e = exact[0][0]
             return Connection(line_handle=handle, end=end_name, x=px, y=py,
                               equipment_tag=e.tag, equipment_handle=e.handle,
-                              verified=True, distance=0.0, status="connected",
+                              verified=True, engineering_confirmed=False,
+                              basis="geometric endpoint coincidence",
+                              distance=0.0, status="connected",
                               reason="line end coincides with equipment insertion point")
         near = sorted(((e, _dist(px, py, e.x, e.y)) for e in model.equipment
                        if _dist(px, py, e.x, e.y) <= review_band), key=lambda t: t[1])
@@ -246,6 +263,11 @@ def recover_connectivity(
     if candidates:
         model.warnings.append(f"{len(candidates)} line end(s) are candidate connections "
                               "(within the review band but not coincident); need confirmation")
+    if model.verified_connections():
+        model.warnings.append(
+            "'verified' connections reflect geometric endpoint coincidence only; engineering "
+            "confirmation of a physical connection (source conventions, flow direction, tie-in "
+            "detail) is not asserted from geometry and remains an engineering review item")
     return model
 
 
