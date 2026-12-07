@@ -155,6 +155,42 @@ def test_recompute_mints_new_proposal_and_invalidates_old(client, tmp_path, sett
     assert applied["applied_ok"] is True
 
 
+def test_recompute_motor_row_provenance_and_inherit(client, tmp_path):
+    pid = _project_with_docs(client, tmp_path)
+    old = client.post(f"/api/doc-projects/{pid}/proposals",
+                      json={"source_pump_tag": "P-101A", "new_tag": "P-101B"}).json()["proposal_id"]
+    # Supply only the tag + power; explicitly approve inheriting the duty RPM.
+    rc = client.post(f"/api/doc-projects/{pid}/proposals/{old}/recompute",
+                     json={"inputs": {"motor_tag": "M-101B", "motor_power": "15"},
+                           "units": {"motor_power": "kW"}, "inherit": ["motor_speed"]}).json()
+    assert rc["ok"] is True
+    motor = next(g for g in rc["generated_records"] if g["record"] == "motor")
+    byh = {f["header"].strip().casefold(): f for f in motor["fields"]}
+    assert byh["motor no"]["status"] == "user_provided"
+    assert byh["driven equipment"]["status"] == "derived"
+    assert byh["rating kw"]["status"] == "user_provided"
+    assert byh["rpm"]["status"] == "approved_assumption" and "duty motor M-101A" in byh["rpm"]["source"]
+    # Without the inherit flag, the same field would be unknown (not invented).
+    old2 = client.post(f"/api/doc-projects/{pid}/proposals",
+                       json={"source_pump_tag": "P-101A", "new_tag": "P-101C"}).json()["proposal_id"]
+    rc2 = client.post(f"/api/doc-projects/{pid}/proposals/{old2}/recompute",
+                      json={"inputs": {"motor_tag": "M-101C", "motor_power": "15"},
+                            "units": {"motor_power": "kW"}}).json()
+    motor2 = next(g for g in rc2["generated_records"] if g["record"] == "motor")
+    rpm2 = next(f for f in motor2["fields"] if f["header"].strip().casefold() == "rpm")
+    assert rpm2["status"] == "unknown" and not rpm2["value"]
+
+
+def test_standby_proposal_exposes_equipment_field_provenance(client, tmp_path):
+    pid = _project_with_docs(client, tmp_path)
+    prop = client.post(f"/api/doc-projects/{pid}/proposals",
+                       json={"source_pump_tag": "P-101A", "new_tag": "P-101B"}).json()
+    eq = next(g for g in prop["generated_records"] if g["record"] == "equipment")
+    statuses = {f["header"].strip().casefold(): f["status"] for f in eq["fields"]}
+    assert statuses["tag no"] == "user_provided"
+    assert statuses["type"] == "proposed_copy" and statuses["service"] == "proposed_copy"
+
+
 def test_recompute_invalid_input_keeps_proposal(client, tmp_path):
     pid = _project_with_docs(client, tmp_path)
     old = client.post(f"/api/doc-projects/{pid}/proposals",

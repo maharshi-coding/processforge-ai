@@ -684,6 +684,7 @@ function renderProposalReview(out, proposalId, summary, pv, reqs) {
     </div></div>`));
 
   renderProvenance(out, summary.provided_inputs || (summary.change_set && summary.change_set.provided_inputs));
+  renderGeneratedRecords(out, summary.generated_records || (summary.change_set && summary.change_set.generated_records));
   renderAffectedDocs(out, summary);
   if ((reqs.fields || []).length)
     renderGuidedForm(out, proposalId, reqs, missingList);
@@ -718,6 +719,27 @@ function renderProvenance(out, provided) {
     const cls = p.status === "approved_assumption" ? "warning" : "info";
     const u = p.unit ? (" " + p.unit) : "";
     list.append(el(`<div class="finding ${cls}"><div class="title">${esc(p.label || p.name)}: ${esc(p.value)}${esc(u)} <span class="mono" style="color:var(--muted)">${esc(prov)}${p.unsupported ? " · not calculated by platform" : ""}</span></div></div>`));
+  }
+  out.append(card);
+}
+
+function provBadge(status) {
+  const label = { user_provided: "user-provided", approved_assumption: "approved assumption",
+    proposed_copy: "copied — review", derived: "derived", unknown: "unknown" }[status] || status;
+  const cls = status === "unknown" ? "muted" : "";
+  return `<span class="mono" style="color:var(--${cls || "text"},inherit)">${esc(label)}</span>`;
+}
+
+function renderGeneratedRecords(out, records) {
+  if (!records || !records.length) return;
+  const card = el(`<div class="card"><h2>New register rows — field provenance</h2>
+    <p class="sub">Every value written into a new row, with its source. Copied and inherited values are flagged for review; unsupplied technical attributes are left unknown, never invented or treated as verified.</p></div>`);
+  for (const rec of records) {
+    const rows = (rec.fields || []).map(f => {
+      const val = (f.value === "" || f.value == null) ? "<i>unknown</i>" : esc(f.value);
+      return `<tr><td class="mono">${esc(f.header)}</td><td>${val}</td><td>${provBadge(f.status)}</td><td class="mono" style="color:var(--muted)">${esc(f.source || "")}</td></tr>`;
+    }).join("");
+    card.append(el(`<div class="finding ${rec.record === "motor" ? "info" : "warning"}"><div class="title">${esc(rec.record)} row: ${esc(rec.tag)} <span class="mono" style="color:var(--muted)">${esc(rec.sheet || "")} · ${esc(rec.document || "")}</span></div><table class="diff"><tr><th>Field</th><th>Value</th><th>Provenance</th><th>Source</th></tr>${rows}</table></div>`));
   }
   out.append(card);
 }
@@ -766,27 +788,33 @@ function renderGuidedForm(out, proposalId, reqs, missingList) {
       ? `<select class="gi-val"><option value="">—</option><option value="true">Yes / required</option><option value="false">No / not required</option></select>`
       : `<input class="gi-val" placeholder="${esc(fld.help || "")}"/>`;
     const unitInput = fld.dimension ? `<input class="gi-unit" style="max-width:90px" value="${esc(fld.unit)}" title="unit"/>` : ``;
+    const inheritable = ["motor_power", "motor_speed", "motor_voltage"].includes(fld.name);
+    const inheritCb = inheritable
+      ? `<label style="font-weight:normal;margin-top:4px;display:block"><input type="checkbox" class="gi-inherit-cb"/> inherit duty motor's value as an approved assumption (if left blank)</label>`
+      : "";
     f.append(el(`<div class="gi-row" data-name="${esc(fld.name)}" style="margin:0 0 12px">
       <label>${esc(fld.label)}${unit}<span class="mono" style="color:var(--muted)">${req}${unsup}</span></label>
       <div class="row">${control}${unitInput}</div>
       <label style="font-weight:normal;margin-top:4px"><input type="checkbox" class="gi-assume-cb"/> approved assumption</label>
+      ${inheritCb}
     </div>`));
   }
   card.querySelector("#gi-recompute").onclick = async () => {
-    const inputs = {}, units = {}, approved = [];
+    const inputs = {}, units = {}, approved = [], inherit = [];
     card.querySelectorAll(".gi-row").forEach(row => {
       const name = row.dataset.name;
       const v = (row.querySelector(".gi-val").value || "").trim();
-      if (!v) return;
+      const inh = row.querySelector(".gi-inherit-cb");
+      if (!v) { if (inh && inh.checked) inherit.push(name); return; }
       inputs[name] = v;
       const u = row.querySelector(".gi-unit"); if (u && u.value.trim()) units[name] = u.value.trim();
       if (row.querySelector(".gi-assume-cb").checked) approved.push(name);
     });
     const errs = card.querySelector("#gi-errs");
-    if (!Object.keys(inputs).length) { errs.innerHTML = `<div class="finding warning"><div class="title">Nothing entered</div><div class="expl">Enter at least one value to recompute.</div></div>`; return; }
+    if (!Object.keys(inputs).length && !inherit.length) { errs.innerHTML = `<div class="finding warning"><div class="title">Nothing entered</div><div class="expl">Enter at least one value, or tick a value to inherit, to recompute.</div></div>`; return; }
     errs.innerHTML = `<div class="sub">Validating and recomputing…</div>`;
     try {
-      const rc = await api(`/api/doc-projects/${docState.id}/proposals/${proposalId}/recompute`, { method: "POST", body: { inputs, units, approved_assumptions: approved } });
+      const rc = await api(`/api/doc-projects/${docState.id}/proposals/${proposalId}/recompute`, { method: "POST", body: { inputs, units, approved_assumptions: approved, inherit } });
       if (!rc.ok) {
         const g = rc.guided || {};
         errs.innerHTML = `<div class="finding error"><div class="title">Validation failed — proposal unchanged</div><div class="expl"><ul>${(g.errors || ["invalid input"]).map(e => `<li>${esc(e)}</li>`).join("")}</ul></div></div>`;

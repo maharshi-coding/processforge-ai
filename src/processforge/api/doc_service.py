@@ -265,6 +265,7 @@ class DocumentService:
             "assumptions": cs.assumptions,
             "missing_inputs": cs.missing_inputs,
             "provided_inputs": cs.provided_inputs,
+            "generated_records": cs.generated_records,
             "requirements": self._requirements_payload(cs),
             "outputs": [o.output_relpath for o in cs.operations],
             "note": "proposal only — review the preview, then apply by proposal_id with confirm",
@@ -323,7 +324,8 @@ class DocumentService:
 
     def recompute_proposal(self, pid: str, proposal_id: str, *, inputs: dict,
                            units: Optional[dict] = None,
-                           approved_assumptions: Optional[list] = None) -> dict:
+                           approved_assumptions: Optional[list] = None,
+                           inherit: Optional[list] = None) -> dict:
         """Validate engineer-supplied inputs and recompute the proposal under a new id.
 
         On any invalid or unknown value, nothing is changed: the errors are returned
@@ -356,7 +358,8 @@ class DocumentService:
         try:
             cs_new = plan_add_standby_pump(
                 session.workspace, session.model, source_pump_tag=source_pump,
-                new_tag=new_tag, drawing_relpath=drawing, provided=guided)
+                new_tag=new_tag, drawing_relpath=drawing, provided=guided,
+                inherit=inherit or [])
         except ChangeSetError as exc:
             raise ServiceError(str(exc)) from exc
         cs_new.supersedes = proposal_id

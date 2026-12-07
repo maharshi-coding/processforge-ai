@@ -71,6 +71,7 @@ class RecomputeReq(BaseModel):
     inputs: dict = {}
     units: dict = {}
     approved_assumptions: list = []
+    inherit: list = []
 
 
 class ProposalApplyReq(BaseModel):
@@ -267,7 +268,7 @@ def create_app(service: Optional[ProcessForgeService] = None) -> FastAPI:
     def recompute_proposal(pid: str, proposal_id: str, req: RecomputeReq) -> dict:
         return _guard(lambda: doc_service.recompute_proposal(
             pid, proposal_id, inputs=req.inputs, units=req.units,
-            approved_assumptions=req.approved_assumptions))
+            approved_assumptions=req.approved_assumptions, inherit=req.inherit))
 
     @app.get("/api/doc-projects/{pid}/proposals/{proposal_id}/preview")
     def preview_proposal(pid: str, proposal_id: str) -> dict:
