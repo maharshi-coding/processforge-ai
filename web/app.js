@@ -612,6 +612,11 @@ async function renderDocDetail(c) {
       <div><label>New standby tag</label><input id="dp-new" placeholder="P-101B"/></div>
     </div>
     <div class="btn-row"><button class="btn" id="dp-standby">Propose standby pump</button></div>
+    <div class="row" style="margin-top:14px">
+      <div><label>Rename equipment — current tag</label><input id="dp-ren-old" placeholder="P-101A"/></div>
+      <div><label>New tag</label><input id="dp-ren-new" placeholder="P-201A"/></div>
+    </div>
+    <div class="btn-row"><button class="btn secondary" id="dp-rename">Propose rename across documents</button></div>
     <label style="margin-top:14px;display:block">Or ask the local AI</label>
     <textarea id="dp-req" rows="2" placeholder="e.g. Add a standby pump P-101B alongside P-101A"></textarea>
     <div class="btn-row"><button class="btn secondary" id="dp-plan">Plan with AI</button></div>
@@ -624,6 +629,16 @@ async function renderDocDetail(c) {
     out.innerHTML = `<div class="sub">Preparing proposal…</div>`;
     try {
       const prop = await api(`/api/doc-projects/${docState.id}/proposals`, { method: "POST", body: { source_pump_tag, new_tag } });
+      await showProposal(out, prop.proposal_id, prop);
+    } catch (e) { out.innerHTML = ""; toast(e.message); }
+  };
+  asst.querySelector("#dp-rename").onclick = async () => {
+    const old_tag = asst.querySelector("#dp-ren-old").value.trim();
+    const new_tag = asst.querySelector("#dp-ren-new").value.trim();
+    if (!old_tag || !new_tag) return toast("Enter the current and new tag");
+    out.innerHTML = `<div class="sub">Finding every document that references ${esc(old_tag)}…</div>`;
+    try {
+      const prop = await api(`/api/doc-projects/${docState.id}/rename`, { method: "POST", body: { old_tag, new_tag } });
       await showProposal(out, prop.proposal_id, prop);
     } catch (e) { out.innerHTML = ""; toast(e.message); }
   };
@@ -644,24 +659,34 @@ async function renderDocDetail(c) {
 
 async function showProposal(out, proposalId, summary) {
   out.innerHTML = `<div class="sub">Loading preview…</div>`;
-  let pv;
+  let pv, reqs;
   try { pv = await api(`/api/doc-projects/${docState.id}/proposals/${proposalId}/preview`); }
   catch (e) { out.innerHTML = ""; return toast("preview: " + e.message); }
-  renderProposalReview(out, proposalId, summary, pv);
+  try { reqs = (summary && summary.requirements) || await api(`/api/doc-projects/${docState.id}/proposals/${proposalId}/requirements`); }
+  catch (_) { reqs = { fields: [] }; }
+  renderProposalReview(out, proposalId, summary, pv, reqs);
 }
 
-function renderProposalReview(out, proposalId, summary, pv) {
+function renderProposalReview(out, proposalId, summary, pv, reqs) {
   out.innerHTML = "";
   const assume = (pv.assumptions || summary.assumptions || []).map(a => `<li>${esc(a)}</li>`).join("");
-  const missing = (pv.missing_inputs || summary.missing_inputs || []).map(m => `<li>${esc(m)}</li>`).join("");
+  const missingList = (pv.missing_inputs || summary.missing_inputs || []);
+  const missing = missingList.map(m => `<li>${esc(m)}</li>`).join("");
   const outputs = (pv.outputs || summary.outputs || []).map(o => `<code>${esc(o)}</code>`).join(" ");
+  const supersedes = summary.superseded_proposal_id || summary.supersedes;
   out.append(el(`<div class="finding info" style="margin-top:12px">
     <div class="title">Proposed: ${esc(pv.title || (summary.change_set && summary.change_set.title) || "change")} <span class="mono" style="color:var(--muted)">review required · ${esc(proposalId)}</span></div>
     <div class="expl">
+      ${supersedes?`<div class="sub">Recomputed from supplied inputs — supersedes <span class="mono">${esc(supersedes)}</span>, which is no longer applicable.</div>`:""}
       ${assume?`<b>Assumptions</b><ul>${assume}</ul>`:""}
-      ${missing?`<b>Missing information (not invented)</b><ul>${missing}</ul>`:""}
+      ${missing?`<b>Missing information (not invented)</b><ul>${missing}</ul>`:"<div class=\"sub\">No outstanding missing information.</div>"}
       <b>Files that will be written</b><div>${outputs || "<i>none</i>"}</div>
     </div></div>`));
+
+  renderProvenance(out, summary.provided_inputs || (summary.change_set && summary.change_set.provided_inputs));
+  renderAffectedDocs(out, summary);
+  if ((reqs.fields || []).length)
+    renderGuidedForm(out, proposalId, reqs, missingList);
 
   for (const d of (pv.drawings || [])) out.append(renderDrawingPreview(d));
   for (const r of (pv.registers || [])) out.append(renderRegisterPreview(r));
@@ -682,6 +707,96 @@ function renderProposalReview(out, proposalId, summary, pv) {
       await openDocProject(docState.id);
     } catch (e) { toast(e.message); }
   };
+}
+
+function renderProvenance(out, provided) {
+  if (!provided || !provided.length) return;
+  const card = el(`<div class="card"><h2>Engineer-supplied inputs</h2><div class="list" id="dp-prov"></div></div>`);
+  const list = card.querySelector("#dp-prov");
+  for (const p of provided) {
+    const prov = p.status === "approved_assumption" ? "approved assumption" : "user-provided";
+    const cls = p.status === "approved_assumption" ? "warning" : "info";
+    const u = p.unit ? (" " + p.unit) : "";
+    list.append(el(`<div class="finding ${cls}"><div class="title">${esc(p.label || p.name)}: ${esc(p.value)}${esc(u)} <span class="mono" style="color:var(--muted)">${esc(prov)}${p.unsupported ? " · not calculated by platform" : ""}</span></div></div>`));
+  }
+  out.append(card);
+}
+
+function renderAffectedDocs(out, summary) {
+  const ents = summary.affected_entities || (summary.change_set && summary.change_set.affected_entities) || [];
+  const subject = ents[0];
+  const card = el(`<div class="card"><h2>Affected documents</h2><div class="list" id="dp-dep"></div></div>`);
+  out.append(card);
+  const list = card.querySelector("#dp-dep");
+  const docs = summary.affected_documents || (summary.change_set && summary.change_set.affected_documents) || [];
+  if (docs.length)
+    list.append(el(`<div class="finding info"><div class="title">Documents in this change set</div><div class="expl mono">${esc(docs.join(", "))}</div></div>`));
+  if (!subject) return;
+  list.append(el(`<div class="sub" id="dp-dep-load">Discovering documents that depend on ${esc(subject)}…</div>`));
+  api(`/api/doc-projects/${docState.id}/dependents?tag=${encodeURIComponent(subject)}`).then(dep => {
+    const load = list.querySelector("#dp-dep-load"); if (load) load.remove();
+    const files = dep.affected_document_files || [];
+    if (!files.length) list.append(el(`<div class="empty">No other documents depend on ${esc(subject)}.</div>`));
+    for (const fobj of files) {
+      const recs = (dep.records || []).filter(r => r.document_id === fobj.document_id);
+      const detail = recs.map(r => `${esc(r.dependency)}${r.column_header ? (" · " + esc(r.column_header)) : ""} @ ${esc(r.location)}${r.editable ? "" : " (manual)"}`).join("; ");
+      const cls = recs.some(r => !r.editable) ? "warning" : "info";
+      list.append(el(`<div class="finding ${cls}"><div class="title">${esc(fobj.filename)} <span class="mono" style="color:var(--muted)">${esc(fobj.kind)}</span></div><div class="expl mono">${detail}</div></div>`));
+    }
+    for (const c of (dep.conflicts || []))
+      list.append(el(`<div class="finding error"><div class="title">Conflict — review required</div><div class="expl">${esc(c.reason)}</div></div>`));
+    for (const n of (dep.notes || []))
+      list.append(el(`<div class="finding warning"><div class="title">Note</div><div class="expl">${esc(n)}</div></div>`));
+  }).catch(() => { const load = list.querySelector("#dp-dep-load"); if (load) load.textContent = "Could not load dependents."; });
+}
+
+function renderGuidedForm(out, proposalId, reqs, missingList) {
+  const needed = (missingList || []).length;
+  const card = el(`<div class="card"><h2>Provide missing engineering information</h2>
+    <p class="sub">Supply what you can for <b>${esc(reqs.subject || "this change")}</b>.${needed ? "" : " Everything needed has been provided; you can still add or revise values."} Nothing is mandatory and nothing is invented — values you leave blank stay reported as missing. Tick “approved assumption” for a value you are approving as an engineering assumption rather than a confirmed fact, then recompute the proposal (this mints a new proposal and retires the current one).</p>
+    <div id="gi-fields"></div>
+    <div id="gi-errs"></div>
+    <div class="btn-row"><button class="btn" id="gi-recompute">Recompute proposal</button></div></div>`);
+  const f = card.querySelector("#gi-fields");
+  for (const fld of reqs.fields) {
+    const req = fld.requirement === "required" ? " · required" : " · optional";
+    const unit = fld.unit ? ` (${esc(fld.unit)})` : "";
+    const unsup = fld.unsupported ? ` · <span class="mono" style="color:var(--warn,#c90)">not calculated by platform</span>` : "";
+    const control = fld.field_type === "bool"
+      ? `<select class="gi-val"><option value="">—</option><option value="true">Yes / required</option><option value="false">No / not required</option></select>`
+      : `<input class="gi-val" placeholder="${esc(fld.help || "")}"/>`;
+    const unitInput = fld.dimension ? `<input class="gi-unit" style="max-width:90px" value="${esc(fld.unit)}" title="unit"/>` : ``;
+    f.append(el(`<div class="gi-row" data-name="${esc(fld.name)}" style="margin:0 0 12px">
+      <label>${esc(fld.label)}${unit}<span class="mono" style="color:var(--muted)">${req}${unsup}</span></label>
+      <div class="row">${control}${unitInput}</div>
+      <label style="font-weight:normal;margin-top:4px"><input type="checkbox" class="gi-assume-cb"/> approved assumption</label>
+    </div>`));
+  }
+  card.querySelector("#gi-recompute").onclick = async () => {
+    const inputs = {}, units = {}, approved = [];
+    card.querySelectorAll(".gi-row").forEach(row => {
+      const name = row.dataset.name;
+      const v = (row.querySelector(".gi-val").value || "").trim();
+      if (!v) return;
+      inputs[name] = v;
+      const u = row.querySelector(".gi-unit"); if (u && u.value.trim()) units[name] = u.value.trim();
+      if (row.querySelector(".gi-assume-cb").checked) approved.push(name);
+    });
+    const errs = card.querySelector("#gi-errs");
+    if (!Object.keys(inputs).length) { errs.innerHTML = `<div class="finding warning"><div class="title">Nothing entered</div><div class="expl">Enter at least one value to recompute.</div></div>`; return; }
+    errs.innerHTML = `<div class="sub">Validating and recomputing…</div>`;
+    try {
+      const rc = await api(`/api/doc-projects/${docState.id}/proposals/${proposalId}/recompute`, { method: "POST", body: { inputs, units, approved_assumptions: approved } });
+      if (!rc.ok) {
+        const g = rc.guided || {};
+        errs.innerHTML = `<div class="finding error"><div class="title">Validation failed — proposal unchanged</div><div class="expl"><ul>${(g.errors || ["invalid input"]).map(e => `<li>${esc(e)}</li>`).join("")}</ul></div></div>`;
+        return;
+      }
+      toast("Recomputed — new proposal for review");
+      await showProposal(out, rc.proposal_id, rc);
+    } catch (e) { errs.innerHTML = ""; toast(e.message); }
+  };
+  out.append(card);
 }
 
 function renderDrawingPreview(d) {
