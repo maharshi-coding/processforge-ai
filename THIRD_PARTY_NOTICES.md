@@ -15,6 +15,18 @@ advice** — verify terms before commercial distribution.
 | fastapi  | Local HTTP API                 | MIT            |
 | uvicorn  | ASGI server (local, loopback)  | BSD-3-Clause   |
 | httpx    | HTTP client (Ollama adapter)   | BSD-3-Clause   |
+| reportlab| PDF engineering reports        | BSD-3-Clause   |
+
+## Optional document-ingest dependencies (the `ingest` extra)
+
+Installed only when the document-intelligence features are used (DXF/XLSX/PDF
+import, connectivity recovery, visual redlines). All permissive:
+
+| Package  | Purpose                                  | License        |
+|----------|------------------------------------------|----------------|
+| ezdxf    | DXF read/write + SVG vector rendering    | MIT            |
+| openpyxl | XLSX register read/write (et-xmlfile MIT)| MIT            |
+| pypdf    | Machine-readable PDF text extraction     | BSD-3-Clause   |
 
 No AGPL- or GPL-licensed runtime dependency is used. This is a deliberate choice so
 the product can be commercialized under a permissive license of your choosing.
