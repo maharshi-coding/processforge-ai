@@ -188,3 +188,46 @@ reported the missing motor/cable information (not invented), plan only — see
 # live agent run (requires Ollama running with the model)
 .\.venv\Scripts\python.exe docs\evaluations\qwen3.5-4b-cuda\doc_agent_live\run_doc_agent.py
 ```
+
+## Guided engineering input (`docintel.guided_input`)
+
+When a coordinated change needs engineering information that is in no imported
+document, the engineer supplies it explicitly — the platform never invents it.
+`FIELD_CATALOG` is a reusable set of typed `FieldSpec`s (motor tag/power/voltage/
+speed, cable ref, suction/discharge line refs, pipe size, isolation/check valve,
+NPSH, notes). `requirements_for_change_set(cs)` picks the relevant fields from a
+change set's operations and `missing_inputs`; `validate_inputs(...)` validates and
+normalises them, converting only exact linear SI dimensions (power kW/W/MW/hp,
+voltage V/kV) and validating nominal pipe size as a *string* (never converting
+6" ↔ DN150). Each value is stamped `USER_PROVIDED` or, when the engineer approves
+it, `APPROVED_ASSUMPTION`. Blank is "not supplied" (not invalid); a required field
+left blank stays missing (the proposal stays incomplete). NPSH/hydraulic is flagged
+**unsupported** — not calculated here.
+
+Recompute is server-managed: `recompute_proposal` validates the inputs, folds the
+authorised ones into a **new** change set (e.g. a motor-list row cloned from the
+duty motor; fields not supplied are inherited and flagged for verification), stores
+it under a **new proposal id**, and invalidates the old one — so a stale approval
+can never be replayed. Source documents are never written by a form submission.
+
+## Cross-document dependencies & propagation (`docintel.dependencies`)
+
+`EngineeringDependencies.find_dependents(tag)` deterministically finds every record
+that depends on an entity: its own identifier cells/blocks (direct) and every
+*confirmed* reference to it via a known reference column (motor driven-equipment,
+line from/to). A reference is acted on only on an exact tag match; anything the
+platform cannot structurally edit (free drawing text, a PDF mention, a CSV) or an
+ambiguous match is reported for manual handling, never silently changed.
+`plan_rename_equipment(old, new)` uses this to propagate a tag rename across the
+drawing (block tag) and every register cell that references it — batched per file
+into one atomic output — refusing an in-use target or an ambiguous subject.
+
+## Conflict detection & connectivity integrity
+
+`consistency.check_conflicting_attributes` flags an entity carrying different values
+for the same column across documents (e.g. equipment register vs CSV disagree on
+Service) as an ERROR — reported for the engineer, never auto-resolved. In
+`docintel.connectivity`, a `Connection.verified` flag means **geometric endpoint
+coincidence only**; `engineering_confirmed` is never set from geometry, and
+approving a document edit never fabricates a connection (a duplicated pump has no
+pipe drawn to it until an engineer designs the tie-in).

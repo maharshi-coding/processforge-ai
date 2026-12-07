@@ -487,8 +487,10 @@ def _fold_guided_inputs(model, q, *, source_pump_tag, new_tag, equip_doc, equip_
                     motor_added = True
                 extra_entities.append(motor_tag)
         if motor_added:
-            assumptions.append(f"motor {motor_tag} for {new_tag} was supplied by the engineer "
-                               "and folded into the motor list (user-provided)")
+            duty_motor_tag = duty_motor.tag if duty_motor is not None else "the duty motor"
+            assumptions.append(f"motor {motor_tag} for {new_tag} was supplied by the engineer and "
+                               f"folded into the motor list (user-provided); fields not supplied are "
+                               f"inherited from duty motor {duty_motor_tag} and must be verified")
         else:
             assumptions.append(f"motor {motor_tag} was supplied but no motor register row could be "
                                "located to record it in; add a motor register to persist it")
