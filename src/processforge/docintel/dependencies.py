@@ -157,6 +157,23 @@ class EngineeringDependencies:
         docs: set[str] = set()
         subj_by_doc = subject.attributes.get("by_document") or {}
 
+        # Duplicate identifier: the same tag in more than one row of one register
+        # is ambiguous — flag it so a rename refuses rather than renaming both.
+        rows_per_sheet: dict[tuple[str, str], int] = {}
+        for s in subject.sources:
+            if s.method == "xlsx_row":
+                sheet, _ = _split_location(s.location)
+                k = (s.document_id, sheet)
+                rows_per_sheet[k] = rows_per_sheet.get(k, 0) + 1
+        for (doc_id, sheet), n in rows_per_sheet.items():
+            if n > 1:
+                doc = self._docs.get(doc_id)
+                result.conflicts.append(DependencyConflict(
+                    document_id=doc_id, filename=doc.filename if doc else "",
+                    location=sheet, value=tag,
+                    reason=f"{tag} appears in {n} rows of {sheet!r} (duplicate identifier); "
+                           "resolve the duplicate before propagating a change"))
+
         # 1) Direct observations of the subject.
         for s in subject.sources:
             col = ""
