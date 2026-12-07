@@ -46,6 +46,8 @@ class ValueStatus(str, Enum):
     EXPLICIT = "explicit"    # read verbatim from a document
     DERIVED = "derived"      # computed deterministically from explicit facts
     ASSUMED = "assumed"      # a documented engineering assumption
+    USER_PROVIDED = "user_provided"            # supplied by the engineer via a guided form
+    APPROVED_ASSUMPTION = "approved_assumption"  # a guided value the engineer approved as an assumption
     UNKNOWN = "unknown"      # absent / not determinable
 
 

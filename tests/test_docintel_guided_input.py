@@ -1,0 +1,147 @@
+"""Guided engineering input: schema, unit validation, provenance, and fold-in."""
+
+from __future__ import annotations
+
+import pytest
+
+from processforge.docintel.editing.changeset import apply_change_set, plan_add_standby_pump
+from processforge.docintel.guided_input import (
+    FIELD_CATALOG,
+    Requirement,
+    UnitError,
+    ValueStatus,
+    convert_quantity,
+    requirements_for_change_set,
+    validate_inputs,
+)
+from processforge.docintel.importers import import_document
+from processforge.docintel.link import build_linked_model
+from processforge.docintel.samples import build_sample_pid, build_sample_registers
+
+
+def _tag(result, tag):
+    return next((e for e in result.entities if e.tag.casefold() == tag.casefold()), None)
+
+
+def _linked(workspace):
+    build_sample_pid(workspace.root / "unit.dxf")
+    build_sample_registers(workspace.root / "regs.xlsx")
+    model, _ = build_linked_model("demo", [
+        import_document(workspace, "unit.dxf"),
+        import_document(workspace, "regs.xlsx"),
+    ])
+    return model
+
+
+# ------------------------------------------------------------------- unit conversion
+def test_convert_power_and_voltage():
+    assert convert_quantity(15.0, "kW", "power") == (15.0, "kW")
+    assert convert_quantity(15000.0, "W", "power")[0] == pytest.approx(15.0)
+    assert convert_quantity(20.0, "hp", "power")[0] == pytest.approx(14.914, abs=1e-3)
+    assert convert_quantity(11.0, "kV", "voltage") == (11000.0, "V")
+
+
+def test_convert_rejects_unknown_unit_and_dimension():
+    with pytest.raises(UnitError):
+        convert_quantity(1.0, "psi", "power")
+    with pytest.raises(UnitError):
+        convert_quantity(1.0, "kW", "flow")
+
+
+# --------------------------------------------------------------------- field validation
+def test_number_unit_normalised_and_range_enforced():
+    req = requirements_for_change_set(_standby_cs_marker())
+    res = validate_inputs(req, {"motor_power": "15"}, units={"motor_power": "kW"})
+    assert res.ok
+    fv = res.by_name()["motor_power"]
+    assert fv.value == 15.0 and fv.unit == "kW"
+    assert fv.status is ValueStatus.USER_PROVIDED
+
+    bad = validate_inputs(req, {"motor_power": "-5"}, units={"motor_power": "kW"})
+    assert not bad.ok and "motor_power" in bad.invalid
+
+
+def test_tag_pattern_and_unknown_field():
+    req = requirements_for_change_set(_standby_cs_marker())
+    res = validate_inputs(req, {"motor_tag": "M-101B", "bogus": "x"})
+    assert res.by_name()["motor_tag"].value == "M-101B"
+    assert "bogus" in res.unknown_fields and not res.ok
+
+
+def test_approved_assumption_provenance_and_blank_skipped():
+    req = requirements_for_change_set(_standby_cs_marker())
+    res = validate_inputs(
+        req,
+        {"motor_voltage": "0.4", "pipe_size": "", "isolation_valve": "2 x gate valve"},
+        units={"motor_voltage": "kV"},
+        approved_assumptions=["isolation_valve"],
+    )
+    by = res.by_name()
+    assert by["motor_voltage"].value == pytest.approx(400.0)   # 0.4 kV -> 400 V
+    assert by["isolation_valve"].status is ValueStatus.APPROVED_ASSUMPTION
+    assert "pipe_size" not in by  # blank treated as not supplied, not invalid
+    assert res.ok
+
+
+def test_npsh_field_is_marked_unsupported():
+    assert FIELD_CATALOG["npsh_margin"].unsupported is True
+
+
+def _standby_cs_marker():
+    """A minimal object exposing the attributes requirements_for_change_set reads."""
+    from processforge.docintel.editing.changeset import ChangeOperation, ChangeSet
+    return ChangeSet(
+        title="Add standby pump P-101B",
+        operations=[ChangeOperation(kind="dxf_duplicate_block", source_relpath="u.dxf",
+                                    output_relpath="o.dxf")],
+        affected_entities=["P-101A", "P-101B"],
+        missing_inputs=["motor record for P-101B", "electrical cable information"],
+    )
+
+
+def test_requirements_offer_motor_and_line_fields():
+    req = requirements_for_change_set(_standby_cs_marker())
+    names = {f.name for f in req.fields}
+    assert {"motor_tag", "motor_power", "cable_ref", "suction_line_ref",
+            "pipe_size", "check_valve"} <= names
+    assert req.subject == "P-101B"
+
+
+# --------------------------------------------------------------------- planner fold-in
+def test_fold_in_adds_motor_row_and_drops_motor_gap(workspace):
+    model = _linked(workspace)
+    req = requirements_for_change_set(plan_add_standby_pump(
+        workspace, model, source_pump_tag="P-101A", new_tag="P-101B",
+        drawing_relpath="unit.dxf"))
+    guided = validate_inputs(
+        req, {"motor_tag": "M-101B", "motor_power": "15", "motor_speed": "2950"},
+        units={"motor_power": "kW"})
+
+    cs = plan_add_standby_pump(workspace, model, source_pump_tag="P-101A",
+                               new_tag="P-101B", drawing_relpath="unit.dxf", provided=guided)
+
+    kinds = [op.kind for op in cs.operations]
+    assert "xlsx_append_rows" in kinds           # equipment + motor combined into one file op
+    assert "M-101B" in cs.affected_entities
+    joined = " ".join(cs.missing_inputs).lower()
+    assert "motor record" not in joined          # the motor gap is now satisfied
+    assert cs.provided_inputs and any(p["name"] == "motor_tag" for p in cs.provided_inputs)
+
+    res = apply_change_set(workspace, cs)
+    assert res.applied_ok
+
+    edited = import_document(workspace, "proposed/regs_rev.xlsx")
+    assert _tag(edited, "M-101B") is not None     # the motor row really landed
+    assert _tag(edited, "P-101B") is not None     # equipment row still there
+    # Original register untouched.
+    assert _tag(import_document(workspace, "regs.xlsx"), "M-101B") is None
+
+
+def test_no_input_path_is_unchanged(workspace):
+    """Without guided input the plan stays exactly the two-op form (no invention)."""
+    model = _linked(workspace)
+    cs = plan_add_standby_pump(workspace, model, source_pump_tag="P-101A",
+                               new_tag="P-101B", drawing_relpath="unit.dxf")
+    assert [op.kind for op in cs.operations] == ["dxf_duplicate_block", "xlsx_append_row"]
+    assert not cs.provided_inputs
+    assert any("motor" in m.lower() for m in cs.missing_inputs)

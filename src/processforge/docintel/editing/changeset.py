@@ -58,6 +58,10 @@ class ChangeSet(BaseModel):
     missing_inputs: list[str] = Field(default_factory=list)
     assumptions: list[str] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
+    # Engineer-supplied inputs folded into this (recomputed) change set, each with
+    # its provenance (user-provided vs approved-assumption). Empty on a plain plan.
+    provided_inputs: list[dict] = Field(default_factory=list)
+    supersedes: str = ""      # proposal id this change set recomputes/replaces
 
 
 class ChangeApplyResult(BaseModel):
@@ -104,6 +108,11 @@ def _run_operation(workspace, op: ChangeOperation, out_relpath: str):
         return append_register_row(
             workspace, op.source_relpath, out_relpath,
             op.params["sheet"], op.params["values"], overwrite=True)
+    if op.kind == "xlsx_append_rows":
+        from .xlsx_edit import append_register_rows
+        return append_register_rows(
+            workspace, op.source_relpath, out_relpath,
+            op.params["rows"], overwrite=True)
     raise ChangeSetError(f"unknown operation kind {op.kind!r}")
 
 
@@ -234,6 +243,7 @@ def plan_add_standby_pump(
     drawing_relpath: str,
     equipment_sheet: str = "Equipment",
     offset: tuple[float, float] = (0.0, 10.0),
+    provided=None,
 ) -> ChangeSet:
     """Plan a change set that adds a standby pump next to an existing duty pump.
 
@@ -310,11 +320,36 @@ def plan_add_standby_pump(
     except Exception:  # noqa: BLE001 - connectivity enrichment must never break planning
         pass
 
+    affected_entities = [source_pump_tag, new_tag]
+    affected_documents = [drawing_relpath, equip_doc.relpath, drawing_out, register_out]
+    precondition_relpaths = [drawing_relpath, equip_doc.relpath]
+    provided_dump: list[dict] = []
+
+    # Fold in engineer-supplied inputs (guided workflow). Only ever *removes* a gap
+    # the engineer has now provided and records provenance; never invents a value.
+    if provided is not None and getattr(provided, "values", None):
+        fold = _fold_guided_inputs(
+            model, q, source_pump_tag=source_pump_tag, new_tag=new_tag,
+            equip_doc=equip_doc, equip_sheet=equipment_sheet, equip_row=new_row,
+            equip_output=register_out, ops=ops, missing=missing,
+            assumptions=assumptions, provided=provided)
+        ops = fold["ops"]
+        missing = fold["missing"]
+        assumptions = fold["assumptions"]
+        provided_dump = fold["provided_inputs"]
+        for tag in fold["extra_entities"]:
+            if tag not in affected_entities:
+                affected_entities.append(tag)
+        for d in fold["extra_documents"]:
+            if d not in affected_documents:
+                affected_documents.append(d)
+        for r in fold["extra_preconditions"]:
+            if r not in precondition_relpaths:
+                precondition_relpaths.append(r)
+
     preconditions = [
-        Precondition(relpath=drawing_relpath,
-                     sha256=sha256_of(workspace.resolve(drawing_relpath))),
-        Precondition(relpath=equip_doc.relpath,
-                     sha256=sha256_of(workspace.resolve(equip_doc.relpath))),
+        Precondition(relpath=r, sha256=sha256_of(workspace.resolve(r)))
+        for r in precondition_relpaths
     ]
 
     return ChangeSet(
@@ -322,11 +357,157 @@ def plan_add_standby_pump(
         requested_change=f"Add standby pump {new_tag} alongside {source_pump_tag}",
         operations=ops,
         preconditions=preconditions,
-        affected_documents=[drawing_relpath, equip_doc.relpath, drawing_out, register_out],
-        affected_entities=[source_pump_tag, new_tag],
+        affected_documents=affected_documents,
+        affected_entities=affected_entities,
         missing_inputs=missing,
         assumptions=assumptions,
+        provided_inputs=provided_dump,
     )
+
+
+# ---------------------------------------------------------- guided-input fold-in
+def _header_for(row: dict, predicate) -> str | None:
+    """First header in ``row`` whose (header, value) satisfies ``predicate``."""
+    for header, value in row.items():
+        if predicate(str(header).strip().casefold(), value):
+            return header
+    return None
+
+
+def _motor_register_source(model: EngineeringModel, motor_ent):
+    """Return (document, sheet) for the motor's motor-list row, or (None, None)."""
+    for s in motor_ent.sources:
+        head = s.detail.split(";", 1)[0].strip()
+        kind = head.split("=", 1)[1].strip() if head.startswith("register=") else None
+        if kind == "motor_list":
+            doc = model.document_by_id(s.document_id)
+            sheet = s.location.split("!", 1)[0] if "!" in s.location else ""
+            if doc is not None and sheet:
+                return doc, sheet
+    return None, None
+
+
+def _satisfied(line_lower: str, has) -> bool:
+    """Whether an engineer-supplied value satisfies this missing-input line."""
+    if "motor record" in line_lower:
+        return has("motor_tag")
+    if "electrical cable" in line_lower or "cable information" in line_lower:
+        return has("cable_ref")
+    if "tie-in" in line_lower:
+        return (has("suction_line_ref") and has("discharge_line_ref")) or has("connection_notes")
+    if "isolation valve" in line_lower:
+        return has("isolation_valve")
+    if "check (non-return) valve" in line_lower or "check valve" in line_lower:
+        return has("check_valve")
+    if "line size" in line_lower:
+        return has("pipe_size")
+    if "npsh" in line_lower or "hydraulic" in line_lower:
+        return has("npsh_margin")
+    return False
+
+
+def _fold_guided_inputs(model, q, *, source_pump_tag, new_tag, equip_doc, equip_sheet,
+                        equip_row, equip_output, ops, missing, assumptions, provided):
+    """Fold validated guided inputs into a standby-pump plan. Pure/deterministic."""
+    vals = {v.name: v for v in provided.values if v.valid}
+    has = lambda name: name in vals  # noqa: E731
+    provided_dump = [v.model_dump(mode="json") for v in provided.values if v.valid]
+    assumptions = list(assumptions)
+    ops = list(ops)
+    extra_entities: list[str] = []
+    extra_documents: list[str] = []
+    extra_preconditions: list[str] = []
+
+    # --- authorised motor-list entry -------------------------------------
+    motor_added = False
+    if has("motor_tag"):
+        motor_tag = str(vals["motor_tag"].value)
+        motors = q.driven_by(source_pump_tag)
+        duty_motor = motors[0] if motors else None
+        motor_doc, motor_sheet = (_motor_register_source(model, duty_motor)
+                                  if duty_motor is not None else (None, None))
+        if motor_doc is not None:
+            motor_row = dict((duty_motor.attributes.get("by_document") or {}).get(motor_doc.id, {}))
+            if motor_row:
+                tag_h = _header_for(motor_row,
+                                    lambda h, v: str(v).strip().casefold() == (duty_motor.tag or "").casefold())
+                drv_h = _header_for(motor_row,
+                                    lambda h, v: str(v).strip().casefold() == source_pump_tag.casefold())
+                if tag_h:
+                    motor_row[tag_h] = motor_tag
+                if drv_h:
+                    motor_row[drv_h] = new_tag
+                if has("motor_power"):
+                    rate_h = _header_for(motor_row, lambda h, v: "rating" in h or "kw" in h or "power" in h)
+                    if rate_h:
+                        motor_row[rate_h] = vals["motor_power"].value
+                if has("motor_speed"):
+                    rpm_h = _header_for(motor_row, lambda h, v: "rpm" in h or "speed" in h)
+                    if rpm_h:
+                        motor_row[rpm_h] = vals["motor_speed"].value
+                if has("motor_voltage"):
+                    v_h = _header_for(motor_row, lambda h, v: "volt" in h or h == "v")
+                    if v_h:
+                        motor_row[v_h] = vals["motor_voltage"].value
+
+                if motor_doc.relpath == equip_doc.relpath:
+                    # Same workbook: combine the equipment and motor rows into one
+                    # atomic output op (never two ops racing on the same file).
+                    for i, op in enumerate(ops):
+                        if op.kind == "xlsx_append_row" and op.source_relpath == equip_doc.relpath:
+                            ops[i] = ChangeOperation(
+                                kind="xlsx_append_rows", source_relpath=equip_doc.relpath,
+                                output_relpath=op.output_relpath,
+                                params={"rows": [
+                                    {"sheet": equip_sheet, "values": equip_row},
+                                    {"sheet": motor_sheet, "values": motor_row}]},
+                                description=f"add {new_tag} to {equip_sheet} and its motor "
+                                            f"{motor_tag} to {motor_sheet}")
+                            break
+                    motor_added = True
+                else:  # separate motor register file
+                    motor_out = _default_output(motor_doc.relpath)
+                    ops.append(ChangeOperation(
+                        kind="xlsx_append_row", source_relpath=motor_doc.relpath,
+                        output_relpath=motor_out, params={"sheet": motor_sheet, "values": motor_row},
+                        description=f"add motor {motor_tag} (drives {new_tag}) to {motor_sheet}"))
+                    extra_documents.extend([motor_doc.relpath, motor_out])
+                    extra_preconditions.append(motor_doc.relpath)
+                    motor_added = True
+                extra_entities.append(motor_tag)
+        if motor_added:
+            assumptions.append(f"motor {motor_tag} for {new_tag} was supplied by the engineer "
+                               "and folded into the motor list (user-provided)")
+        else:
+            assumptions.append(f"motor {motor_tag} was supplied but no motor register row could be "
+                               "located to record it in; add a motor register to persist it")
+
+    if has("cable_ref") and "cable_list" not in {
+            (s.detail.split(';', 1)[0].split('=', 1)[1].strip()
+             if s.detail.split(';', 1)[0].startswith('register=') else '')
+            for e in model.entities for s in e.sources}:
+        assumptions.append(f"cable reference {vals['cable_ref'].value} was supplied but no cable "
+                           "register is present to record it in; add a cable register to persist it")
+
+    if has("npsh_margin"):
+        assumptions.append("NPSH / parallel-hydraulic result was entered by the engineer from an "
+                           "external check; this platform does not calculate or verify it")
+
+    # Record line/valve provenance for supplied connection details.
+    for name in ("suction_line_ref", "discharge_line_ref", "pipe_size",
+                 "isolation_valve", "check_valve"):
+        if has(name):
+            fv = vals[name]
+            prov = "approved assumption" if fv.status.value == "approved_assumption" else "user-provided"
+            assumptions.append(f"{fv.label.lower()}: {fv.value} ({prov}); recorded on the proposal, "
+                               "tie-in geometry still requires engineering review")
+
+    # Drop the gaps the engineer has now satisfied.
+    kept = [m for m in missing if not _satisfied(m.casefold(), has)]
+
+    return {"ops": ops, "missing": kept, "assumptions": assumptions,
+            "provided_inputs": provided_dump, "extra_entities": extra_entities,
+            "extra_documents": extra_documents, "extra_preconditions": extra_preconditions}
 
 
 __all__ = [
